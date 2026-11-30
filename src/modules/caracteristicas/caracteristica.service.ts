@@ -27,6 +27,4 @@ export class CaracteristicaService{
     obtenerCaractersiticas():Promise<Caracteristica[]>{
         return this.caracteristicaRepository.find({order:{nombre:'ASC'}});
     }
-
-
 }

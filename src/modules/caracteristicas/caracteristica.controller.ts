@@ -1,5 +1,5 @@
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
-import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Post, UseGuards } from "@nestjs/common";
 import { CaracteristicaService } from "./caracteristica.service";
 import { JwtAuthGuard } from "../auth/guards/jwtAuth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -26,5 +26,4 @@ export class CaracteristicasController{
     obtenerCaractersiticas(){
         return this.caractersiticaService.obtenerCaractersiticas();
     }
-
 }
