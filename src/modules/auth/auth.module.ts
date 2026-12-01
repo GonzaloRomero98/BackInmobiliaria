@@ -9,9 +9,12 @@ import { JwtStrategy } from "./strategy/jwt.strategy";
 import { UsuarioController } from "../usuario/usuario.controller";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { SesionCerrada } from "./entities/sesionCerrada.entity";
+import { Usuario } from "../usuario/entities/usuario.entity";
+import { RolModule } from "../rol/rol.module";
+import { CorreoService } from "../correo/correo.service";
 
 @Module({
-    imports:[UsuarioModule, TypeOrmModule.forFeature([SesionCerrada]),
+    imports:[UsuarioModule, RolModule, TypeOrmModule.forFeature([SesionCerrada, Usuario]),
         PassportModule.register({defaultStrategy:'jwt'}), 
         JwtModule.registerAsync({
             imports:[ConfigModule],
@@ -24,8 +27,10 @@ import { SesionCerrada } from "./entities/sesionCerrada.entity";
     ],
     // UsuarioController va aquí para evitar una dependencia circular entre UsuarioModule y AuthModule.
     controllers:[AuthController, UsuarioController],
-    providers:[AuthService, JwtStrategy],
-    exports:[PassportModule, JwtModule]
+    // CorreoService se exporta para que el registro y el formulario de solicitudes compartan una sola instancia
+    // y, con ella, un solo tope diario de correos del sitio público.
+    providers:[AuthService, JwtStrategy, CorreoService],
+    exports:[PassportModule, JwtModule, CorreoService]
 })
 
 export class AuthModule {}

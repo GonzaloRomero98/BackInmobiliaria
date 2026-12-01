@@ -1,14 +1,14 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FindOperator, In, IsNull, Not, Repository } from 'typeorm';
-import { celdaCsv, nombreParaSaludo, SolicitudService } from './solicitud.service';
+import { celdaCsv, SolicitudService } from './solicitud.service';
 import { Solicitud } from './entities/solicitud.entity';
 import { ModeloCasa } from '../modeloCasa/entities/modeloCasa.entity';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Reserva } from '../reserva/entities/reserva.entity';
 import { NotaSolicitud } from './entities/notaSolicitud.entity';
 import { Cotizacion } from './entities/cotizacion.entity';
-import { CorreoService } from '../correo/correo.service';
+import { CorreoService, nombreParaSaludo } from '../correo/correo.service';
 
 describe('SolicitudService', () => {
   let solicitudRepo: { exists: jest.Mock; findOne: jest.Mock; find: jest.Mock; findAndCount: jest.Mock; count: jest.Mock; save: jest.Mock; delete: jest.Mock };
@@ -538,6 +538,26 @@ describe('SolicitudService', () => {
       expect(cotizacionRepo.save.mock.calls[0][0].datos).toMatchObject({ uf: null, nota: '' });
       solicitudRepo.findOne.mockResolvedValueOnce(null);
       await expect(service.emitirCotizacion('s2', { pie: 0, tasa: 0, plazo: 1, validez: 1 }, 'u1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('venta sin pie, tasa o plazo -> 400 y no guarda', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { nombreModelo: 'A', precio: 1, moneda: 'UF', tipoOperacion: 'VENTA' } });
+      for (const falta of ['pie', 'tasa', 'plazo'] as const) {
+        const condiciones = { pie: 20, tasa: 4.5, plazo: 25, validez: 15 };
+        delete (condiciones as Partial<typeof condiciones>)[falta];
+        await expect(service.emitirCotizacion('s1', condiciones, 'u1')).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(cotizacionRepo.save).not.toHaveBeenCalled();
+    });
+
+    // El crédito no aplica al arriendo: se guarda null aunque el formulario los envíe.
+    it('arriendo sin pie, tasa ni plazo se emite y los guarda en null; si vienen, también null', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { nombreModelo: 'A', precio: 600000, moneda: 'CLP', tipoOperacion: 'ARRIENDO' } });
+      await service.emitirCotizacion('s1', { validez: 15 }, 'u1');
+      await service.emitirCotizacion('s1', { pie: 20, tasa: 4.5, plazo: 25, validez: 15 }, 'u1');
+      for (const [{ datos }] of cotizacionRepo.save.mock.calls) {
+        expect(datos).toMatchObject({ tipoOperacion: 'ARRIENDO', precio: 600000, pie: null, tasa: null, plazo: null, validez: 15 });
+      }
     });
   });
 

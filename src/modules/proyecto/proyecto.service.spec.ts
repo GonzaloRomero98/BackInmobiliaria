@@ -79,17 +79,31 @@ describe('ProyectoService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('mostrarProyectos filtra por ciudad si se indica', async () => {
+  it('mostrarProyectos filtra por ciudad si se indica y nunca lista particulares', async () => {
     proyectoRepo.find.mockResolvedValue([]);
     await service.mostrarProyectos(3);
-    expect(proyectoRepo.find.mock.calls[0][0].where).toEqual({ activo: true, ciudad: { id: 3 } });
+    expect(proyectoRepo.find.mock.calls[0][0].where).toEqual({ activo: true, deParticular: false, ciudad: { id: 3 } });
     await service.mostrarProyectos();
-    expect(proyectoRepo.find.mock.calls[1][0].where).toEqual({ activo: true });
+    expect(proyectoRepo.find.mock.calls[1][0].where).toEqual({ activo: true, deParticular: false });
   });
 
   it('obtenerProyectoPorID 404 si no existe', async () => {
     proyectoRepo.findOne.mockResolvedValue(null);
     await expect(service.obtenerProyectoPorID('x')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  // Las casas de particulares no se exponen como proyectos: su ficha, entorno y normativa dan 404 y el admin no las lista aquí.
+  it('ficha, entorno, normativa y listado admin excluyen proyectos de particulares', async () => {
+    proyectoRepo.findOne.mockResolvedValue({ id: 'p1', entorno: {}, entornoActualizadoEn: new Date() });
+    normativaRepo.findOne.mockResolvedValue({ id: 1 });
+    await service.obtenerProyectoPorID('p1');
+    await service.obtenerEntorno('p1');
+    await service.obtenerNormativa('p1');
+    await service.listarProyectosAdmin();
+    expect(proyectoRepo.findOne.mock.calls[0][0].where).toEqual({ id: 'p1', activo: true, deParticular: false });
+    expect(proyectoRepo.findOne.mock.calls[1][0].where).toEqual({ id: 'p1', activo: true, deParticular: false });
+    expect(normativaRepo.findOne.mock.calls[0][0].where).toEqual({ proyecto: { id: 'p1', activo: true, deParticular: false } });
+    expect(proyectoRepo.find.mock.calls[0][0].where).toEqual({ deParticular: false });
   });
 
   describe('proyectos casi en el mismo punto (< 50 m)', () => {

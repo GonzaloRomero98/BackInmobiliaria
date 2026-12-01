@@ -5,7 +5,8 @@ import { AuditoriaService } from "./auditoria.service";
 const METODOS_AUDITADOS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // Lecturas de datos personales que se auditan (Ley 21.719, ISO 27001 A.8.15).
 // No entran la exportación, que la registra el servicio, ni el resumen, que es solo un número.
-const LECTURA_DATOS_PERSONALES = /^\/api\/(solicitudes(\/(?!(exportar|resumen)$)[^/]+)?|metricas(\/seguimiento)?)$/;
+// La lista de usuarios trae el RUT y el celular de los propietarios; /usuarios/me no, porque es el propio perfil.
+const LECTURA_DATOS_PERSONALES = /^\/api\/(solicitudes(\/(?!(exportar|resumen)$)[^/]+)?|metricas(\/seguimiento)?|usuarios)$/;
 // La métrica 3D es anónima. Registrar cada visita llenaría la auditoría, así que solo se guardan sus rechazos.
 const RUTA_EVENTOS = '/api/metricas/eventos';
 

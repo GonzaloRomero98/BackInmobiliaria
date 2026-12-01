@@ -56,7 +56,7 @@ describe('AuditoriaService', () => {
         { id: 'a2', accion: 'x', metodo: 'GET', ruta: '/api/usuarios', estado: 403, exito: false, detalle: null },
       ], 2]);
       const res = await service.listar(filtros());
-      expect(res.registros.map((r) => r.descripcion)).toEqual(['Despublicó el proyecto «Los Robles»', null]);
+      expect(res.registros.map((r) => r.descripcion)).toEqual(['Despublicó el proyecto «Los Robles»', 'Consultó la lista de usuarios']);
       expect(proyectoRepo.find).toHaveBeenCalledWith(expect.objectContaining({ where: { id: In([ID]) } }));
       expect(modeloRepo.find).not.toHaveBeenCalled();
       expect(usuarioRepo.find).not.toHaveBeenCalled();

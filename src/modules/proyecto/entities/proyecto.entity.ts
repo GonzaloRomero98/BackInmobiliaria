@@ -63,6 +63,10 @@ export class Proyecto{
     @Column({default:true})
     activo:boolean;
 
+    // Casa en arriendo de un propietario: no se lista como proyecto de la inmobiliaria (se administra en Arriendos).
+    @Column({name:'de_particular', default:false})
+    deParticular:boolean;
+
     @CreateDateColumn({name:'creado_en'})
     creadoEn:Date;
 

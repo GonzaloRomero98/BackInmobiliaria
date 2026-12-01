@@ -8,6 +8,7 @@ import { Reserva } from "../reserva/entities/reserva.entity";
 import { EstadoReserva } from "../reserva/reserva.enum";
 import { EventoModelo, TipoEventoModelo } from "./entities/eventoModelo.entity";
 import { RegistrarEventoDto } from "./dto/registrarEvento.dto";
+import { TipoOperacion } from "../modeloCasa/modelo-casa.enum";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 export const SEMANAS_GRAFICO = 8;
@@ -91,15 +92,16 @@ export class MetricasService{
             this.solicitudRepository.count({where:{contactado:false}}),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(hace30Dias)}}),
             this.solicitudRepository.count({where:{creadoEn:And(MoreThanOrEqual(hace60Dias), LessThan(hace30Dias))}}),
-            this.modeloCasaRepository.count({where:{activo:true}}),
-            this.modeloCasaRepository.count({where:{activo:false}}),
+            this.modeloCasaRepository.count({where:{activo:true, proyecto:{deParticular:false}}}),
+            this.modeloCasaRepository.count({where:{activo:false, proyecto:{deParticular:false}}}),
             this.modeloCasaRepository.createQueryBuilder('m')
                 .select('SUM(m.unidades)', 'unidades')
                 .addSelect('SUM(m.unidadesReservadas)', 'reservados')
                 .addSelect('SUM(m.unidadesVendidas)', 'vendidos')
-                .where('m.activo = true')
+                // El inventario es de venta: los arriendos no suman unidades (las casas de particulares siempre son arriendo).
+                .where('m.activo = true AND m.tipoOperacion = :venta', {venta:TipoOperacion.VENTA})
                 .getRawOne<{unidades:string|null, reservados:string|null, vendidos:string|null}>(),
-            this.proyectoRepository.count({where:{activo:true}}),
+            this.proyectoRepository.count({where:{activo:true, deParticular:false}}),
             this.reservaRepository.count({where:{creadoEn:MoreThanOrEqual(mes)}}),
             this.reservaRepository.count({where:{estado:EstadoReserva.VENDIDA, actualizadoEn:MoreThanOrEqual(mes)}}),
             this.proximasVisitas(ahora, 5),

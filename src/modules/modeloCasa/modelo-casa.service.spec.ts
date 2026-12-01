@@ -525,6 +525,12 @@ describe('ModeloCasaService', () => {
     await expect(service.obtenerModeloByID('x')).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('listarModelosAdmin excluye las casas de particulares (se administran en Arriendos)', async () => {
+    modeloRepo.find.mockResolvedValue([]);
+    await service.listarModelosAdmin();
+    expect(modeloRepo.find.mock.calls[0][0].where).toEqual({ proyecto: { deParticular: false } });
+  });
+
   describe('fotos', () => {
     it('agregarFoto usa la cantidad actual como orden por defecto', async () => {
       modeloRepo.findOne.mockResolvedValue({ id: 'm1' });

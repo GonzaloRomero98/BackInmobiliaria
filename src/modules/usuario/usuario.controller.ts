@@ -36,20 +36,20 @@ export class UsuarioController{
 
     // Las rutas "me" van antes de ':id' para que no se tomen como un id.
     @Get('me')
-    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO)
+    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO, RolUsuario.PROPIETARIO)
     miPerfil(@Req() req:RequestConUsuario){
         return this.usuarioService.miPerfil(req.user.id);
     }
 
     @Patch('me')
-    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO)
+    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO, RolUsuario.PROPIETARIO)
     actualizarPerfil(@Req() req:RequestConUsuario, @Body() dto:ActualizarPerfilDto){
         return this.usuarioService.actualizarPerfil(req.user.id, dto);
     }
 
     // El cambio invalida los tokens anteriores, así que se deja uno nuevo en la cookie para no cerrar esta sesión.
     @Patch('me/contrasena')
-    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO)
+    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO, RolUsuario.PROPIETARIO)
     @HttpCode(204)
     async cambiarContrasena(@Req() req:RequestConUsuario, @Body() dto:CambiarContrasenaDto, @Res({passthrough:true}) res:Response){
         await this.usuarioService.cambiarContrasena(req.user.id, dto);

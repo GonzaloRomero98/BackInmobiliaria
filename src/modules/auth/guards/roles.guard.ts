@@ -13,8 +13,9 @@ export class RolesGuard implements CanActivate{
             [context.getHandler(), context.getClass()],
         );
 
-        if(!rolesRequeridos){
-            return true;
+        // Cerrado por defecto: una ruta con RolesGuard pero sin @Roles no queda abierta a cualquier rol.
+        if(!rolesRequeridos?.length){
+            return false;
         }
 
         const {user}= context.switchToHttp().getRequest();

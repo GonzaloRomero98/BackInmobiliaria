@@ -98,9 +98,10 @@ const fakeDataSource = {
 };
 
 const usuarios: Record<string, Partial<Usuario>> = {
-  'admin-id': { id: 'admin-id', correo: 'admin@x.cl', activo: true, rol: { id: 1, nombre: 'ADMIN' } },
-  'sec-id': { id: 'sec-id', correo: 'sec@x.cl', activo: true, rol: { id: 2, nombre: 'SECRETARIO' } },
-  'inactivo-id': { id: 'inactivo-id', correo: 'baja@x.cl', activo: false, rol: { id: 1, nombre: 'ADMIN' } },
+  'admin-id': { id: 'admin-id', correo: 'admin@x.cl', activo: true, correoConfirmadoEn: new Date(), rol: { id: 1, nombre: 'ADMIN' } },
+  'sec-id': { id: 'sec-id', correo: 'sec@x.cl', activo: true, correoConfirmadoEn: new Date(), rol: { id: 2, nombre: 'SECRETARIO' } },
+  'inactivo-id': { id: 'inactivo-id', correo: 'baja@x.cl', activo: false, correoConfirmadoEn: new Date(), rol: { id: 1, nombre: 'ADMIN' } },
+  'prop-id': { id: 'prop-id', correo: 'duena@x.cl', activo: true, correoConfirmadoEn: new Date(), rol: { id: 3, nombre: 'PROPIETARIO' } },
 };
 
 const direccionMock = { buscar: jest.fn() };
@@ -119,6 +120,7 @@ describe('API (e2e, BD simulada)', () => {
   let adminToken: string;
   let secretarioToken: string;
   let inactivoToken: string;
+  let propietarioToken: string;
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
@@ -140,6 +142,7 @@ describe('API (e2e, BD simulada)', () => {
     adminToken = jwt.sign({ sub: 'admin-id', correo: 'admin@x.cl', rol: 'ADMIN' });
     secretarioToken = jwt.sign({ sub: 'sec-id', correo: 'sec@x.cl', rol: 'SECRETARIO' });
     inactivoToken = jwt.sign({ sub: 'inactivo-id', correo: 'baja@x.cl', rol: 'ADMIN' });
+    propietarioToken = jwt.sign({ sub: 'prop-id', correo: 'duena@x.cl', rol: 'PROPIETARIO' });
   });
 
   afterAll(async () => {
@@ -224,6 +227,111 @@ describe('API (e2e, BD simulada)', () => {
 
     it.each(RUTAS.slice(0, 2))('%s %s con SECRETARIO -> 403', (metodo, ruta) =>
       http()[metodo](ruta).set(auth(secretarioToken)).expect(403));
+  });
+
+  // Todas las rutas del personal. Si alguien agrega PROPIETARIO a una de ellas o le quita el guard, esta tabla falla.
+  describe('un PROPIETARIO no entra a las rutas del personal', () => {
+    type Metodo = 'get' | 'post' | 'patch' | 'put' | 'delete';
+    const RUTAS_PERSONAL: [Metodo, string][] = [
+      ['get', '/api/auditoria'], ['get', '/api/auditoria/verificar'],
+      ['post', '/api/caracteristicas'],
+      ['get', '/api/metricas'], ['get', '/api/metricas/seguimiento'],
+      ['post', '/api/modeloCasa'], ['get', '/api/modeloCasa/admin'], ['get', '/api/modeloCasa/admin/nombre-disponible'],
+      ['get', `/api/modeloCasa/admin/${UUID}`], ['patch', `/api/modeloCasa/${UUID}`], ['delete', `/api/modeloCasa/${UUID}/definitivo`],
+      ['post', `/api/modeloCasa/${UUID}/duplicar`], ['post', `/api/modeloCasa/${UUID}/fotos`], ['put', `/api/modeloCasa/${UUID}/fotos/orden`],
+      ['delete', `/api/modeloCasa/${UUID}/fotos/${UUID}`],
+      ['post', '/api/proyectos'], ['get', '/api/proyectos/admin'], ['patch', `/api/proyectos/${UUID}`], ['delete', `/api/proyectos/${UUID}`],
+      ['delete', `/api/proyectos/${UUID}/definitivo`], ['patch', `/api/proyectos/${UUID}/publicar`], ['post', `/api/proyectos/${UUID}/entorno`],
+      ['put', `/api/proyectos/${UUID}/normativa`],
+      ['post', '/api/reservas'], ['patch', `/api/reservas/${UUID}/estado`],
+      ['post', '/api/solicitudes/panel'], ['get', '/api/solicitudes'], ['get', '/api/solicitudes/exportar'], ['get', '/api/solicitudes/resumen'],
+      ['get', `/api/solicitudes/${UUID}`], ['patch', `/api/solicitudes/${UUID}/contactado`], ['post', `/api/solicitudes/${UUID}/notas`],
+      ['patch', `/api/solicitudes/${UUID}/visita`], ['post', `/api/solicitudes/${UUID}/cotizaciones`], ['patch', `/api/solicitudes/${UUID}`],
+      ['delete', '/api/solicitudes'], ['delete', `/api/solicitudes/${UUID}`],
+      ['get', '/api/ubicacion/direccion'],
+      ['get', '/api/usuarios'], ['post', '/api/usuarios'], ['patch', `/api/usuarios/${UUID}`],
+    ];
+
+    it.each(RUTAS_PERSONAL)('%s %s -> 403', (metodo, ruta) =>
+      http()[metodo](ruta).set(auth(propietarioToken)).send({}).expect(403));
+
+    it('sí ve y edita su perfil, y solo puede subir su foto de perfil', async () => {
+      const perfil = await http().get('/api/usuarios/me').set(auth(propietarioToken)).expect(200);
+      expect(perfil.body).toMatchObject({ id: 'prop-id', rol: { nombre: 'PROPIETARIO' } });
+      expect(perfil.body).not.toHaveProperty('contrasena');
+      await http().patch('/api/usuarios/me').set(auth(propietarioToken)).send({ nombre: 'Rosa' }).expect(200);
+      const archivo = { archivo: 'yo.jpg', contentType: 'image/jpeg', tamano: 1000 };
+      await http().post('/api/s3/presigned-url').set(auth(propietarioToken)).send({ ...archivo, carpeta: 'perfiles' }).expect(201);
+      await http().post('/api/s3/presigned-url').set(auth(propietarioToken)).send({ ...archivo, carpeta: 'modelosImagenes' }).expect(403);
+    });
+  });
+
+  describe('registro de propietarios', () => {
+    const datos = {
+      nombre: 'Ana Pérez', correo: 'Ana@Correo.cl ', contrasena: 'Inmocap2026x',
+      rut: '11.111.111-1', celular: '9 1234 5678', aceptaPrivacidad: true,
+    };
+    const confirmada = { id: 'u5', correo: 'ana@correo.cl', nombre: 'Ana', activo: true, correoConfirmadoEn: new Date(), rol: { id: 3, nombre: 'PROPIETARIO' } };
+    // Cuenta que encuentra cada búsqueda (por correo o por RUT) en cada caso.
+    const CASOS: [string, { correo?: unknown; rut?: unknown }][] = [
+      ['correo nuevo', {}],
+      ['correo de una cuenta sin confirmar', { correo: { ...confirmada, correoConfirmadoEn: null } }],
+      ['correo de una cuenta confirmada', { correo: confirmada }],
+      ['correo de una cuenta del personal', { correo: { ...usuarios['admin-id'], correo: 'ana@correo.cl', nombre: 'Admin' } }],
+      ['RUT de otra cuenta', { rut: { ...confirmada, correo: 'otra@correo.cl' } }],
+    ];
+
+    beforeEach(() => {
+      repo(Rol).findOne.mockResolvedValue({ id: 3, nombre: 'PROPIETARIO' });
+      repo(Usuario).update.mockResolvedValue({ affected: 1 });
+    });
+
+    it.each(CASOS)('%s -> 202 con la respuesta de siempre', async (_caso, encontrado) => {
+      repo(Usuario).findOne.mockImplementation(async ({ where }) =>
+        where?.id ? usuarios[where.id] ?? null : where?.correo ? encontrado.correo ?? null : where?.rut ? encontrado.rut ?? null : null);
+      const res = await http().post('/api/auth/registro').send(datos).expect(202);
+      expect(res.body).toEqual({ mensaje: 'Si los datos son válidos, te enviamos un correo para confirmar tu cuenta.' });
+    });
+
+    it('correo nuevo guarda un PROPIETARIO sin confirmar, con el correo en minúsculas y RUT y celular normalizados', async () => {
+      await http().post('/api/auth/registro').send(datos).expect(202);
+      expect(repo(Usuario).save).toHaveBeenCalledWith(expect.objectContaining({
+        correo: 'ana@correo.cl', rut: '11111111-1', celular: '+56912345678', correoConfirmadoEn: null,
+        rol: { id: 3, nombre: 'PROPIETARIO' },
+      }));
+    });
+
+    it('una cuenta confirmada o del personal no se modifica', async () => {
+      repo(Usuario).findOne.mockImplementation(async ({ where }) => (where?.correo ? { ...usuarios['admin-id'], correo: 'ana@correo.cl', nombre: 'Admin' } : null));
+      await http().post('/api/auth/registro').send(datos).expect(202);
+      expect(repo(Usuario).save).not.toHaveBeenCalled();
+      expect(repo(Usuario).update).not.toHaveBeenCalled();
+    });
+
+    it('datos inválidos -> 400 (sin consentimiento, RUT con DV malo)', async () => {
+      await http().post('/api/auth/registro').send({ ...datos, aceptaPrivacidad: false }).expect(400);
+      await http().post('/api/auth/registro').send({ ...datos, rut: '11.111.111-2' }).expect(400);
+    });
+
+    it('la 4.ª en una hora desde la misma IP -> 429', async () => {
+      for (let i = 0; i < 3; i++) await http().post('/api/auth/registro').send(datos).expect(202);
+      await http().post('/api/auth/registro').send(datos).expect(429);
+    });
+
+    it('confirmar con un token desconocido -> 400; con formato inválido -> 400', async () => {
+      await http().post('/api/auth/confirmar').send({ token: 'a'.repeat(64), contrasena: 'Inmocap2026x' }).expect(400);
+      await http().post('/api/auth/confirmar').send({ token: 'no-es-token', contrasena: 'x' }).expect(400);
+      expect(repo(Usuario).update).not.toHaveBeenCalled();
+    });
+
+    it('login de una cuenta sin confirmar con la contraseña correcta -> 403', async () => {
+      repo(Usuario).findOne.mockResolvedValue({
+        ...confirmada, correoConfirmadoEn: null, contrasena: await bcrypt.hash('Inmocap2026x', 4),
+      });
+      const res = await http().post('/api/auth/login').send({ correo: 'ana@correo.cl', contrasena: 'Inmocap2026x' }).expect(403);
+      expect(res.body.message).toBe('Confirma tu correo antes de entrar');
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
   });
 
   describe('estado de la base de datos y documentación', () => {
@@ -564,7 +672,8 @@ describe('API (e2e, BD simulada)', () => {
       repo(Proyecto).find.mockResolvedValue([{ id: UUID, activo: false }]);
       const res = await http().get('/api/proyectos/admin').set(auth(adminToken)).expect(200);
       expect(res.body).toEqual([{ id: UUID, activo: false }]);
-      expect(repo(Proyecto).find).toHaveBeenLastCalledWith({ order: { activo: 'DESC', nombre: 'ASC' } });
+      // Sin filtrar por activo; solo se excluyen las casas de particulares (se administran en Arriendos).
+      expect(repo(Proyecto).find).toHaveBeenLastCalledWith({ where: { deParticular: false }, order: { activo: 'DESC', nombre: 'ASC' } });
       await http().get('/api/proyectos/admin').expect(401);
       await http().get('/api/proyectos/admin').set(auth(secretarioToken)).expect(403);
     });
@@ -789,7 +898,8 @@ describe('API (e2e, BD simulada)', () => {
       repo(ModeloCasa).find.mockResolvedValue([{ id: UUID, activo: false }]);
       const res = await http().get('/api/modeloCasa/admin').set(auth(adminToken)).expect(200);
       expect(res.body).toEqual([{ id: UUID, activo: false }]);
-      expect(repo(ModeloCasa).find.mock.calls[0][0].where).toBeUndefined();
+      // Sin filtrar por activo; solo se excluyen las casas de particulares (se administran en Arriendos).
+      expect(repo(ModeloCasa).find.mock.calls[0][0].where).toEqual({ proyecto: { deParticular: false } });
       await http().get('/api/modeloCasa/admin').set(auth(secretarioToken)).expect(403);
       await http().get('/api/modeloCasa/admin').expect(401);
     });

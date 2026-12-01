@@ -1,4 +1,4 @@
-import { IsEmail, IsEnum, IsNotEmpty, IsString, IsStrongPassword } from "class-validator";
+import { IsEmail, IsIn, IsNotEmpty, IsString, IsStrongPassword } from "class-validator";
 import { RolUsuario } from "../../rol/rol.enum";
 
 // Mínimo 10 caracteres, con mayúscula, minúscula y número.
@@ -19,7 +19,8 @@ export class CrearUsuarioDto{
     @IsNotEmpty()
     nombre:string;
 
-    @IsEnum(RolUsuario)
+    // Los propietarios se registran solos; el admin solo crea cuentas del personal.
+    @IsIn([RolUsuario.ADMIN, RolUsuario.SECRETARIO])
     rol:RolUsuario;
     
 }

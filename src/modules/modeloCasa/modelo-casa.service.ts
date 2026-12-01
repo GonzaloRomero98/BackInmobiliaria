@@ -253,7 +253,7 @@ export class ModeloCasaService{
     }
 
     listarModelosAdmin():Promise<ModeloCasa[]>{
-        return this.modeloCasaRepository.find({order:{nombreModelo:'ASC', fotos:{orden:'ASC'}}});
+        return this.modeloCasaRepository.find({where:{proyecto:{deParticular:false}}, order:{nombreModelo:'ASC', fotos:{orden:'ASC'}}});
     }
 
     async obtenerModeloAdmin(id:string):Promise<ModeloCasa>{

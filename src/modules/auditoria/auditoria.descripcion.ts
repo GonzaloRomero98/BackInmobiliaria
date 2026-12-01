@@ -56,7 +56,10 @@ const DESCRIPCIONES: Record<string, Texto> = {
     'PATCH reservas/:id/estado': () => 'Cambió el estado de una reserva',
 
     'POST auth/logout': () => 'Cerró sesión',
+    'POST auth/registro': () => 'Pidió crear una cuenta de propietario',
+    'POST auth/confirmar': () => 'Confirmó el correo de su cuenta',
 
+    'GET usuarios': () => 'Consultó la lista de usuarios',
     'POST usuarios': () => 'Creó un usuario',
     'PATCH usuarios/me': () => 'Editó su perfil',
     'PATCH usuarios/me/contrasena': () => 'Cambió su contraseña',

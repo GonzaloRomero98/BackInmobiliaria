@@ -98,6 +98,14 @@ describe('UsuarioService', () => {
     expect(usuario.rol).toEqual({ id: 1, nombre: 'ADMIN' });
   });
 
+  // El admin crea cuentas del personal ya confirmadas; solo los propietarios confirman por correo.
+  it('crearUsuario deja el correo confirmado', async () => {
+    repo.findOne.mockResolvedValue(null);
+    rolService.ObtenerRolByNombre.mockResolvedValue({ id: 2, nombre: 'SECRETARIO' });
+    const usuario = await service.crearUsuario({ ...dto, rol: RolUsuario.SECRETARIO });
+    expect(usuario.correoConfirmadoEn).toBeInstanceOf(Date);
+  });
+
   it('rechaza correos duplicados con 409', async () => {
     repo.findOne.mockResolvedValue({ id: 'existente' });
     await expect(service.crearUsuario(dto)).rejects.toBeInstanceOf(ConflictException);

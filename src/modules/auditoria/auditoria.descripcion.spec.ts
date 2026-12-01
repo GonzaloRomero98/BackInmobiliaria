@@ -29,6 +29,9 @@ describe('describirAccion', () => {
     ['PATCH', '/api/usuarios/me/contrasena', 'Cambió su contraseña'],
     ['DELETE', '/api/solicitudes', 'Eliminó las solicitudes de un titular (derecho de supresión)'],
     ['GET', `/api/solicitudes/${ID}`, 'Consultó el detalle de una solicitud'],
+    ['GET', '/api/usuarios', 'Consultó la lista de usuarios'],
+    ['POST', '/api/auth/registro', 'Pidió crear una cuenta de propietario'],
+    ['POST', '/api/auth/confirmar', 'Confirmó el correo de su cuenta'],
   ])('%s %s', (metodo, ruta, esperado) => {
     expect(describirAccion(registro(metodo, ruta), nombres)).toBe(esperado);
   });
@@ -69,6 +72,6 @@ describe('describirAccion', () => {
   });
 
   it('null para acciones que no están en la tabla (la vista muestra la técnica)', () => {
-    expect(describirAccion(registro('GET', '/api/usuarios', { estado: 403, exito: false }), nombres)).toBeNull();
+    expect(describirAccion(registro('GET', '/api/proyectos/admin', { estado: 403, exito: false }), nombres)).toBeNull();
   });
 });

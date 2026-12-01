@@ -28,6 +28,8 @@ import { AuthService } from '../../src/modules/auth/auth.service';
 import { UsuarioService } from '../../src/modules/usuario/usuario.service';
 import { SesionCerrada } from '../../src/modules/auth/entities/sesionCerrada.entity';
 import { ProyectoService } from '../../src/modules/proyecto/proyecto.service';
+import { RolService } from '../../src/modules/rol/rol.service';
+import { S3Service } from '../../src/modules/s3/s3.service';
 
 const env = process.env;
 let ds: DataSource;
@@ -278,7 +280,8 @@ describe('Eliminar proyecto (PostgreSQL real)', () => {
 
 describe('Sesiones cerradas (PostgreSQL real)', () => {
   it('la limpieza borra solo los tokens que ya vencieron', async () => {
-    const auth = new AuthService({} as UsuarioService, new JwtService({ secret: 'x' }), ds.getRepository(SesionCerrada));
+    const auth = new AuthService({} as UsuarioService, new JwtService({ secret: 'x' }), ds.getRepository(SesionCerrada),
+      ds.getRepository(Usuario), {} as RolService, {} as CorreoService, new ConfigService({}));
     const vencida = '44444444-4444-4444-8444-444444444444';
     const vigente = '55555555-5555-4555-8555-555555555555';
     await ds.getRepository(SesionCerrada).save([
@@ -288,6 +291,93 @@ describe('Sesiones cerradas (PostgreSQL real)', () => {
 
     expect(await auth.limpiarSesionesCerradas()).toBe(1);
     expect((await ds.getRepository(SesionCerrada).find()).map((s) => s.jti)).toEqual([vigente]);
+  });
+});
+
+describe('Registro de propietarios (PostgreSQL real)', () => {
+  const correo = { enviarDesdeWeb: jest.fn() };
+  let auth: AuthService;
+  const usuariosRepo = () => ds.getRepository(Usuario);
+  const datos = (cambios: Partial<{ correo: string; rut: string; contrasena: string; nombre: string }> = {}) => ({
+    nombre: 'Ana', correo: 'ana@audit.cl', contrasena: 'Inmocap2026x', rut: '11111111-1', celular: '+56912345678', aceptaPrivacidad: true, ...cambios,
+  });
+  // Token del último enlace enviado.
+  const ultimoToken = () => /token=([0-9a-f]{64})/.exec(correo.enviarDesdeWeb.mock.calls.at(-1)[2])![1];
+
+  beforeAll(() => {
+    const roles = new RolService(ds.getRepository(Rol));
+    const usuarioService = new UsuarioService(usuariosRepo(), roles, {} as S3Service);
+    auth = new AuthService(usuarioService, new JwtService({ secret: 'x' }), ds.getRepository(SesionCerrada),
+      usuariosRepo(), roles, correo as unknown as CorreoService, new ConfigService({ URL_SITIO: 'https://inmocap.cl' }));
+  });
+  const borrarPropietarios = () => ds.query(`DELETE FROM usuario WHERE consentimiento_en IS NOT NULL`);
+  beforeEach(async () => {
+    correo.enviarDesdeWeb.mockReset();
+    await borrarPropietarios();
+  });
+  // Las pruebas de migraciones de más abajo revierten Arriendo, que se niega si quedan propietarios.
+  afterAll(borrarPropietarios);
+
+  it('5 registros simultáneos del mismo correo (con otras mayúsculas): ninguno falla y queda una sola cuenta', async () => {
+    const resultados = await Promise.allSettled(['ana@audit.cl', 'ANA@audit.cl', 'Ana@Audit.cl', 'ana@AUDIT.cl', 'aNa@audit.cl']
+      // RegistroDto deja el correo en minúsculas antes de llegar al servicio.
+      .map((c) => auth.registrarPropietario(datos({ correo: c.toLowerCase() }))));
+    expect(resultados.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(await usuariosRepo().countBy({ rut: '11111111-1' })).toBe(1);
+  });
+
+  it('dos correos distintos con el mismo RUT a la vez: una sola cuenta, sin errores', async () => {
+    const resultados = await Promise.allSettled([auth.registrarPropietario(datos()), auth.registrarPropietario(datos({ correo: 'otra@audit.cl' }))]);
+    expect(resultados.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(await usuariosRepo().countBy({ rut: '11111111-1' })).toBe(1);
+  });
+
+  it('confirmar exige token y contraseña, sirve una sola vez, y las respuestas nunca traen el token', async () => {
+    await auth.registrarPropietario(datos());
+    const token = ultimoToken();
+    const guardado = await usuariosRepo().findOneByOrFail({ correo: 'ana@audit.cl' });
+    expect(guardado.tokenConfirmacion).toBeUndefined();
+    expect(guardado.tokenConfirmacionVence).toBeUndefined();
+    expect(guardado.correoConfirmadoEn).toBeNull();
+    expect(guardado.rol.nombre).toBe('PROPIETARIO');
+
+    await expect(auth.confirmarCorreo({ token, contrasena: 'OtraClave2026' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(auth.confirmarCorreo({ token, contrasena: 'Inmocap2026x' })).resolves.toBeUndefined();
+    await expect(auth.confirmarCorreo({ token, contrasena: 'Inmocap2026x' })).rejects.toBeInstanceOf(BadRequestException);
+    const [fila] = await ds.query(`SELECT correo_confirmado_en, token_confirmacion FROM usuario WHERE correo = 'ana@audit.cl'`);
+    expect(fila.correo_confirmado_en).not.toBeNull();
+    expect(fila.token_confirmacion).toBeNull();
+    await expect(auth.loginUsuario({ correo: 'ana@audit.cl', contrasena: 'Inmocap2026x' })).resolves.toHaveProperty('access_token');
+  });
+
+  it('un tercero que re-registra el correo antes de que la dueña confirme no se queda con la cuenta', async () => {
+    await auth.registrarPropietario(datos());
+    const tokenDuena = ultimoToken();
+    await auth.registrarPropietario(datos({ contrasena: 'Atacante2026x', nombre: 'Malo' }));
+    const tokenNuevo = ultimoToken();
+    // El enlace anterior ya no sirve; el nuevo llega al correo de la dueña, que no conoce la contraseña del tercero.
+    await expect(auth.confirmarCorreo({ token: tokenDuena, contrasena: 'Inmocap2026x' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(auth.confirmarCorreo({ token: tokenNuevo, contrasena: 'Inmocap2026x' })).rejects.toBeInstanceOf(BadRequestException);
+    expect((await usuariosRepo().findOneByOrFail({ correo: 'ana@audit.cl' })).correoConfirmadoEn).toBeNull();
+    // Si vuelve a registrarse ella, su contraseña reemplaza la del tercero.
+    await auth.registrarPropietario(datos());
+    await expect(auth.confirmarCorreo({ token: ultimoToken(), contrasena: 'Inmocap2026x' })).resolves.toBeUndefined();
+  });
+
+  it('un correo ya confirmado no cambia de contraseña al registrarse de nuevo', async () => {
+    await auth.registrarPropietario(datos());
+    await auth.confirmarCorreo({ token: ultimoToken(), contrasena: 'Inmocap2026x' });
+    await auth.registrarPropietario(datos({ contrasena: 'Atacante2026x' }));
+    await expect(auth.loginUsuario({ correo: 'ana@audit.cl', contrasena: 'Atacante2026x' }, '9.9.9.9')).rejects.toMatchObject({ status: 401 });
+    await expect(auth.loginUsuario({ correo: 'ana@audit.cl', contrasena: 'Inmocap2026x' })).resolves.toHaveProperty('access_token');
+  });
+
+  it('la limpieza borra solo las cuentas sin confirmar de hace más de 7 días', async () => {
+    await auth.registrarPropietario(datos());
+    await auth.registrarPropietario(datos({ correo: 'reciente@audit.cl', rut: '22222222-2' }));
+    await ds.query(`UPDATE usuario SET consentimiento_en = now() - interval '8 days' WHERE correo = 'ana@audit.cl'`);
+    expect(await auth.borrarSinConfirmar()).toBe(1);
+    expect((await usuariosRepo().find({ where: { correo: 'reciente@audit.cl' } }))).toHaveLength(1);
   });
 });
 

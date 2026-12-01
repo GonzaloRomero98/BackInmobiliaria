@@ -83,7 +83,7 @@ export class ProyectoService{
 
     async obtenerEntorno(id:string): Promise<{entorno:Entorno, actualizadoEn:Date}>{
         const proyecto = await this.proyectoRepository.findOne({
-            where:{id, activo:true},
+            where:{id, activo:true, deParticular:false},
             select:{id:true, entorno:true, entornoActualizadoEn:true},
         });
         if(!proyecto?.entorno || !proyecto.entornoActualizadoEn){
@@ -139,7 +139,7 @@ export class ProyectoService{
 
     mostrarProyectos(id_ciudad?:number):Promise<Proyecto[]>{
         return this.proyectoRepository.find({
-            where:id_ciudad?{activo:true, ciudad:{id:id_ciudad}}:{activo:true}, order:{nombre:'ASC'}
+            where:{activo:true, deParticular:false, ...(id_ciudad && {ciudad:{id:id_ciudad}})}, order:{nombre:'ASC'}
         });
     }
 
@@ -186,11 +186,11 @@ export class ProyectoService{
     }
 
     listarProyectosAdmin():Promise<Proyecto[]>{
-        return this.proyectoRepository.find({order:{activo:'DESC', nombre:'ASC'}});
+        return this.proyectoRepository.find({where:{deParticular:false}, order:{activo:'DESC', nombre:'ASC'}});
     }
 
     async obtenerProyectoPorID(id:string): Promise<Proyecto>{
-        const proyecto = await this.proyectoRepository.findOne({where:{id,activo:true}});
+        const proyecto = await this.proyectoRepository.findOne({where:{id, activo:true, deParticular:false}});
         if(!proyecto){
             throw new NotFoundException('El proyecto no fue encontrado');
         }
@@ -198,7 +198,7 @@ export class ProyectoService{
     }
 
     async obtenerNormativa(id:string): Promise<NormativaProyecto>{
-        const normativa = await this.normativaRepository.findOne({where:{proyecto:{id, activo:true}}});
+        const normativa = await this.normativaRepository.findOne({where:{proyecto:{id, activo:true, deParticular:false}}});
         if(!normativa){
             throw new NotFoundException('El proyecto no tiene ficha de normativa');
         }

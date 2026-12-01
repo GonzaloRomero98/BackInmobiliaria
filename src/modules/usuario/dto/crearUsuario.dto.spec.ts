@@ -16,3 +16,19 @@ describe('CrearUsuarioDto - política de contraseñas', () => {
     expect(await erroresContrasena('Inmocap2026')).toHaveLength(0);
   });
 });
+
+describe('CrearUsuarioDto - rol', () => {
+  const erroresRol = async (rol: string) => {
+    const dto = plainToInstance(CrearUsuarioDto, { correo: 'a@x.cl', nombre: 'A', contrasena: 'Inmocap2026', rol });
+    return (await validate(dto)).filter((e) => e.property === 'rol');
+  };
+
+  it.each(['ADMIN', 'SECRETARIO'])('acepta %s', async (rol) => {
+    expect(await erroresRol(rol)).toHaveLength(0);
+  });
+
+  // Los propietarios se registran solos; el admin solo crea personal.
+  it.each(['PROPIETARIO', 'OTRO'])('rechaza %s', async (rol) => {
+    expect(await erroresRol(rol)).toHaveLength(1);
+  });
+});

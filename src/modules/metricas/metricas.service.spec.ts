@@ -58,7 +58,7 @@ describe('MetricasService', () => {
     };
 
     return {
-      qbUnidades, solicitudes, reservas, modelos, eventos,
+      qbUnidades, solicitudes, reservas, modelos, eventos, proyectos,
       service: new MetricasService(
         modelos as unknown as Repository<ModeloCasa>,
         solicitudes as unknown as Repository<Solicitud>,
@@ -81,7 +81,17 @@ describe('MetricasService', () => {
       masSolicitados: [{ id: 'm1', nombreModelo: 'Casa A', proyecto: 'Los Robles', solicitudes: 7 }],
       experiencia3d: { escaneosQr: 9, sesionesAr: 4 },
     });
-    expect(qbUnidades.where).toHaveBeenCalledWith('m.activo = true');
+    expect(qbUnidades.where).toHaveBeenCalledWith('m.activo = true AND m.tipoOperacion = :venta', { venta: 'VENTA' });
+  });
+
+  // El inventario es de venta; los arriendos (y las casas de particulares, que siempre lo son) no suman unidades.
+  it('publicados, borradores y proyectos activos excluyen particulares; el inventario cuenta solo modelos de venta', async () => {
+    const { service, modelos, proyectos, qbUnidades } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
+    await service.resumen(AHORA);
+    expect(modelos.count).toHaveBeenCalledWith({ where: { activo: true, proyecto: { deParticular: false } } });
+    expect(modelos.count).toHaveBeenCalledWith({ where: { activo: false, proyecto: { deParticular: false } } });
+    expect(proyectos.count).toHaveBeenCalledWith({ where: { activo: true, deParticular: false } });
+    expect(qbUnidades.where).toHaveBeenCalledWith(expect.stringContaining('m.tipoOperacion = :venta'), { venta: 'VENTA' });
   });
 
   it('experiencia 3D: cuenta escaneos de QR y sesiones de RA de los últimos 30 días', async () => {

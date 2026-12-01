@@ -11,21 +11,25 @@ class ValorUfDto{
 }
 
 // Solo las condiciones que elige la secretaria. El precio y el modelo los pone el servidor.
+// Pie, tasa y plazo son del crédito: el servicio los exige en una venta y los ignora en un arriendo.
 export class CrearCotizacionDto{
+    @IsOptional()
     @IsNumber()
     @Min(0)
     @Max(100)
-    pie: number;
+    pie?: number;
 
+    @IsOptional()
     @IsNumber()
     @Min(0)
     @Max(20)
-    tasa: number;
+    tasa?: number;
 
+    @IsOptional()
     @IsInt()
     @Min(1)
     @Max(40)
-    plazo: number;
+    plazo?: number;
 
     @IsInt()
     @Min(1)

@@ -14,10 +14,10 @@ import { RolUsuario } from "../rol/rol.enum";
 export class S3Controller{
     constructor(private readonly s3Service:S3Service){}
 
-    // El SECRETARIO solo puede subir su foto de perfil. Las demás carpetas son del ADMIN.
+    // El SECRETARIO y el PROPIETARIO solo pueden subir su foto de perfil. Las demás carpetas son del ADMIN.
     @Post('presigned-url')
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO)
+    @Roles(RolUsuario.ADMIN, RolUsuario.SECRETARIO, RolUsuario.PROPIETARIO)
     obtenerUrl(@Body() presignedUrldto:PresginedUrlDto, @Req() req:Request & {user:{rol:string}}){
         if(req.user.rol !== RolUsuario.ADMIN && presignedUrldto.carpeta !== 'perfiles'){
             throw new ForbiddenException('No tienes permiso para subir archivos a esta carpeta');

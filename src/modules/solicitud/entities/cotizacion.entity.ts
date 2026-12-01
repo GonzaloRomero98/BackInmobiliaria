@@ -9,9 +9,10 @@ export interface DatosCotizacion{
     moneda:string;
     tipoOperacion:string;
     uf:{valor:number, fecha:string} | null;
-    pie:number;
-    tasa:number;
-    plazo:number;
+    // null en arriendo: el crédito solo aplica a la venta.
+    pie:number | null;
+    tasa:number | null;
+    plazo:number | null;
     validez:number;
     nota:string;
 }

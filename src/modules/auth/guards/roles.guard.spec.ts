@@ -17,9 +17,15 @@ describe('RolesGuard', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('deja pasar si la ruta no exige roles', () => {
+  // Cerrado por defecto: una ruta nueva sin @Roles no queda abierta a cualquier rol (por ejemplo PROPIETARIO).
+  it('deniega si la ruta no declara @Roles', () => {
     jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(undefined);
-    expect(guard.canActivate(contexto({ rol: 'SECRETARIO' }))).toBe(true);
+    expect(guard.canActivate(contexto({ rol: 'ADMIN' }))).toBe(false);
+  });
+
+  it('deniega con @Roles() vacío', () => {
+    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([]);
+    expect(guard.canActivate(contexto({ rol: 'ADMIN' }))).toBe(false);
   });
 
   it('deja pasar si el usuario tiene el rol requerido', () => {

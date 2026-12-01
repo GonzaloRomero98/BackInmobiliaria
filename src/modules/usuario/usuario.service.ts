@@ -41,7 +41,7 @@ export class UsuarioService{
         const contrasenaHash = await bcrypt.hash(usuarioDto.contrasena, 10);
 
         const usuario = this.usarioRepositorio.create({
-            ...datos, contrasena: contrasenaHash, rol
+            ...datos, contrasena: contrasenaHash, rol, correoConfirmadoEn: new Date()
         });
 
         return this.usarioRepositorio.save(usuario);

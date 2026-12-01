@@ -18,8 +18,9 @@ import { CrearSolicitudPanelDto } from "./dto/crearSolicitudPanel.dto";
 import { ActualizarVisitaDto } from "./dto/actualizarVisita.dto";
 import { CrearCotizacionDto } from "./dto/crearCotizacion.dto";
 import { ETIQUETA_ORIGEN, ETIQUETA_VISITA, EstadoVisita, OrigenSolicitud } from "./solicitud.enum";
-import { CorreoService } from "../correo/correo.service";
+import { CorreoService, nombreParaSaludo } from "../correo/correo.service";
 import { dentroDeHorario } from "../proyecto/horarioSala";
+import { TipoOperacion } from "../modeloCasa/modelo-casa.enum";
 
 const fechaHoraChile = (fecha: Date) => fecha.toLocaleString('es-CL', {
     timeZone:'America/Santiago', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
@@ -42,12 +43,6 @@ const LISTA = new Intl.ListFormat('es', {type:'conjunction'});
 export function celdaCsv(valor:string):string{
     const seguro = /^[=@\t\r]|^[+-](?![\d\s]+$)/.test(valor) ? `'${valor}` : valor;
     return /[";\r\n]/.test(seguro) ? `"${seguro.replace(/"/g, '""')}"` : seguro;
-}
-
-// El nombre del formulario público no está verificado. En el saludo del correo va solo la primera palabra,
-// con letras y hasta 30 caracteres, para que nadie use el correo de Inmocap para mandar un texto propio.
-export function nombreParaSaludo(nombre:string):string{
-    return (nombre.trim().split(/\s+/)[0] ?? '').replace(/[^\p{L}\p{M}'-]/gu, '').slice(0, 30);
 }
 
 @Injectable()
@@ -273,10 +268,16 @@ export class SolicitudService{
             throw new NotFoundException('Solicitud no encontrada');
         }
         const modelo = solicitud.modeloCasa;
+        // El crédito (pie, tasa, plazo) solo aplica a la venta; en arriendo se guarda null aunque vengan.
+        const esVenta = modelo.tipoOperacion === TipoOperacion.VENTA;
+        if(esVenta && (dto.pie == null || dto.tasa == null || dto.plazo == null)){
+            throw new BadRequestException('El pie, la tasa y el plazo son obligatorios en la cotización de una venta');
+        }
         const datos: DatosCotizacion = {
             nombreModelo:modelo.nombreModelo, precio:Number(modelo.precio), moneda:modelo.moneda, tipoOperacion:modelo.tipoOperacion,
             uf:dto.uf ? {valor:dto.uf.valor, fecha:dto.uf.fecha} : null,
-            pie:dto.pie, tasa:dto.tasa, plazo:dto.plazo, validez:dto.validez, nota:dto.nota?.trim() ?? '',
+            pie:esVenta ? dto.pie! : null, tasa:esVenta ? dto.tasa! : null, plazo:esVenta ? dto.plazo! : null,
+            validez:dto.validez, nota:dto.nota?.trim() ?? '',
         };
         return this.cotizacionRepository.save(this.cotizacionRepository.create({datos, solicitud:{id}, usuario:{id:idUsuario}}));
     }

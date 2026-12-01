@@ -2,8 +2,9 @@ import { Body, Controller, HttpCode, Ip, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
-import { AuthService } from "./auth.service";
+import { AuthService, MENSAJE_REGISTRO } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
+import { ConfirmarCorreoDto, RegistroDto } from "./dto/registro.dto";
 import { borrarCookieSesion, extraerToken, ponerCookieSesion } from "./cookie-sesion";
 
 @ApiTags('auth')
@@ -19,6 +20,22 @@ export class AuthController{
         const {access_token, usuario} = await this.authService.loginUsuario(loginDto, ip);
         ponerCookieSesion(res, access_token);
         return {usuario};
+    }
+
+    // Registro público de dueños: 3 por hora por IP y siempre la misma respuesta (ver AuthService.registrarPropietario).
+    @Post('registro')
+    @HttpCode(202)
+    @Throttle({default:{limit:3, ttl:3_600_000}})
+    async registro(@Body() dto: RegistroDto){
+        await this.authService.registrarPropietario(dto);
+        return {mensaje: MENSAJE_REGISTRO};
+    }
+
+    @Post('confirmar')
+    @HttpCode(204)
+    @Throttle({default:{limit:10, ttl:60_000}})
+    confirmar(@Body() dto: ConfirmarCorreoDto){
+        return this.authService.confirmarCorreo(dto);
     }
 
     // Sin guard, porque la sesión puede estar vencida y aun así hay que borrar la cookie.

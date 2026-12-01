@@ -7,6 +7,12 @@ import { createTransport, Transporter } from "nodemailer";
 export const MAX_CORREOS_WEB_POR_DIA = 100;
 const diaChile = () => new Date(Date.now()).toLocaleDateString('en-CA', {timeZone:'America/Santiago'});
 
+// El nombre del formulario público no está verificado. En el saludo del correo va solo la primera palabra,
+// con letras y hasta 30 caracteres, para que nadie use el correo de Inmocap para mandar un texto propio.
+export function nombreParaSaludo(nombre:string):string{
+    return (nombre.trim().split(/\s+/)[0] ?? '').replace(/[^\p{L}\p{M}'-]/gu, '').slice(0, 30);
+}
+
 @Injectable()
 export class CorreoService{
     private readonly logger = new Logger(CorreoService.name);
