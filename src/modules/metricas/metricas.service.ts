@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { And, LessThan, MoreThanOrEqual, Repository } from "typeorm";
+import { And, IsNull, LessThan, LessThanOrEqual, MoreThanOrEqual, Repository } from "typeorm";
+import { SIN_CONTACTAR } from "../solicitud/etapa";
 import { ModeloCasa } from "../modeloCasa/entities/modeloCasa.entity";
 import { Solicitud } from "../solicitud/entities/solicitud.entity";
 import { Proyecto } from "../proyecto/entities/proyecto.entity";
@@ -87,9 +88,9 @@ export class MetricasService{
         const primeraSemana = inicioSemana(ahora, SEMANAS_GRAFICO - 1);
 
         const [total, pendientes, ultimos30Dias, previos30Dias, publicados, borradores, casas, proyectosActivos,
-            reservasMes, ventasMes, visitas, recientes, masSolicitados, escaneosQr, sesionesAr] = await Promise.all([
+            reservasMes, ventasMes, visitas, recientes, masSolicitados, escaneosQr, sesionesAr, motivosDescarte] = await Promise.all([
             this.solicitudRepository.count(),
-            this.solicitudRepository.count({where:{contactado:false}}),
+            this.solicitudRepository.count({where:SIN_CONTACTAR}),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(hace30Dias)}}),
             this.solicitudRepository.count({where:{creadoEn:And(MoreThanOrEqual(hace60Dias), LessThan(hace30Dias))}}),
             this.modeloCasaRepository.count({where:{activo:true, proyecto:{deParticular:false}}}),
@@ -122,6 +123,13 @@ export class MetricasService{
                 .getRawMany<{id:string, nombreModelo:string, proyecto:string, solicitudes:string}>(),
             this.eventoRepository.count({where:{tipo:TipoEventoModelo.QR_ESCANEADO, creadoEn:MoreThanOrEqual(hace30Dias)}}),
             this.eventoRepository.count({where:{tipo:TipoEventoModelo.AR_INICIADA, creadoEn:MoreThanOrEqual(hace30Dias)}}),
+            this.solicitudRepository.createQueryBuilder('s')
+                .select('s.motivoDescarte', 'motivo')
+                .addSelect('COUNT(s.id)', 'total')
+                .where('s.descartadoEn >= :desde', {desde:new Date(ahora.getTime() - 90 * DIA_MS)})
+                .groupBy('s.motivoDescarte')
+                .orderBy('total', 'DESC')
+                .getRawMany<{motivo:string, total:string}>(),
         ]);
 
         const unidades = Number(casas?.unidades ?? 0);
@@ -146,14 +154,15 @@ export class MetricasService{
             visitas,
             masSolicitados: masSolicitados.map((m) => ({...m, solicitudes: Number(m.solicitudes)})),
             experiencia3d: {escaneosQr, sesionesAr},
+            motivosDescarte: motivosDescarte.map((m) => ({motivo:m.motivo, total:Number(m.total)})),
         };
     }
 
     // Trae nombres y celulares, por eso GET /metricas/seguimiento se audita como lectura de datos personales.
     async seguimiento(ahora = new Date()){
-        const [[porContactar, pendientes], nuevasHoy, nuevasSemana, visitas, [reservas, reservasEnCurso], ventasMes] = await Promise.all([
+        const [[porContactar, pendientes], nuevasHoy, nuevasSemana, visitas, [reservas, reservasEnCurso], ventasMes, [paraLlamar, totalParaLlamar]] = await Promise.all([
             this.solicitudRepository.findAndCount({
-                where:{contactado:false}, relations:{modeloCasa:{proyecto:true}}, order:{creadoEn:'ASC'}, take:5,
+                where:SIN_CONTACTAR, relations:{modeloCasa:{proyecto:true}}, order:{creadoEn:'ASC'}, take:5,
             }),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(inicioDia(ahora))}}),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(inicioSemana(ahora))}}),
@@ -162,6 +171,11 @@ export class MetricasService{
                 where:{estado:EstadoReserva.RESERVADA}, relations:{solicitud:{modeloCasa:{proyecto:true}}}, order:{creadoEn:'ASC'}, take:5,
             }),
             this.reservaRepository.count({where:{estado:EstadoReserva.VENDIDA, actualizadoEn:MoreThanOrEqual(inicioMes(ahora))}}),
+            // Las atrasadas primero. "Hoy" es el día de Chile; proximo_contacto es una fecha sin hora.
+            this.solicitudRepository.findAndCount({
+                where:{proximoContacto:LessThanOrEqual(claveDia(ahora)), descartadoEn:IsNull()},
+                relations:{modeloCasa:{proyecto:true}}, order:{proximoContacto:'ASC', creadoEn:'ASC'}, take:5,
+            }),
         ]);
         return {
             solicitudes: {
@@ -178,6 +192,12 @@ export class MetricasService{
                 porCerrar: reservas.map((r) => ({
                     id:r.id, idSolicitud:r.solicitud.id, nombre:r.solicitud.nombre, apellido:r.solicitud.apellido,
                     lote:r.lote, creadoEn:r.creadoEn, ...modeloYProyecto(r.solicitud),
+                })),
+            },
+            paraLlamar: {
+                total: totalParaLlamar,
+                solicitudes: paraLlamar.map((s) => ({
+                    id:s.id, nombre:s.nombre, apellido:s.apellido, celular:s.celular, proximoContacto:s.proximoContacto, ...modeloYProyecto(s),
                 })),
             },
         };

@@ -1,4 +1,4 @@
-import { Repository } from 'typeorm';
+import { IsNull, LessThanOrEqual, Repository } from 'typeorm';
 import { inicioDia, inicioMes, inicioSemana, MetricasService } from './metricas.service';
 import { ModeloCasa } from '../modeloCasa/entities/modeloCasa.entity';
 import { Solicitud } from '../solicitud/entities/solicitud.entity';
@@ -31,14 +31,17 @@ describe('MetricasService', () => {
     ].map((f, i) => ({ id: `s${i}`, creadoEn: chile(f) }));
     const qbTop = constructorQb(encadenables, { getRawMany: jest.fn().mockResolvedValue([{ id: 'm1', nombreModelo: 'Casa A', proyecto: 'Los Robles', solicitudes: '7' }]) });
     const qbUnidades = constructorQb(['select', 'addSelect', 'where'], { getRawOne: jest.fn().mockResolvedValue(unidades) });
+    const qbMotivos = constructorQb(encadenables, { getRawMany: jest.fn().mockResolvedValue([{ motivo: 'PRECIO', total: '3' }, { motivo: 'OTRO', total: '1' }]) });
 
     const solicitudes = {
       count: jest.fn(async (o?: { where?: object }) => (o?.where ? 2 : 10)),
       findAndCount: jest.fn(async ({ where }) => where.contactado === false
         ? [[{ id: 'p1', nombre: 'Luis', apellido: 'Soto', celular: '+56911111111', creadoEn: new Date(2026, 10, 2), visitaPreferida: null, modeloCasa: { nombreModelo: 'Cordillera', proyecto: { nombre: 'Vista Andes' } } }], 4]
+        : where.proximoContacto
+        ? [[{ id: 'l1', nombre: 'Rosa', apellido: 'Mena', celular: '+56922222222', proximoContacto: '2026-11-10', modeloCasa: { nombreModelo: 'Aurora', proyecto: { nombre: 'Los Robles' } } }], 6]
         : [[{ id: 's1', nombre: 'Ana', apellido: 'Pérez', visitaPreferida: new Date(2026, 10, 13, 11), modeloCasa: { nombreModelo: 'Aurora', proyecto: { nombre: 'Los Robles' } } }], 3]),
       find: jest.fn().mockResolvedValue(recientes),
-      createQueryBuilder: jest.fn().mockReturnValueOnce(qbTop),
+      createQueryBuilder: jest.fn().mockReturnValueOnce(qbTop).mockReturnValueOnce(qbMotivos),
     };
     const modelos = {
       count: jest.fn(async ({ where }) => (where.activo === false ? 3 : 4)),
@@ -58,7 +61,7 @@ describe('MetricasService', () => {
     };
 
     return {
-      qbUnidades, solicitudes, reservas, modelos, eventos, proyectos,
+      qbUnidades, qbMotivos, solicitudes, reservas, modelos, eventos, proyectos,
       service: new MetricasService(
         modelos as unknown as Repository<ModeloCasa>,
         solicitudes as unknown as Repository<Solicitud>,
@@ -82,6 +85,21 @@ describe('MetricasService', () => {
       experiencia3d: { escaneosQr: 9, sesionesAr: 4 },
     });
     expect(qbUnidades.where).toHaveBeenCalledWith('m.activo = true AND m.tipoOperacion = :venta', { venta: 'VENTA' });
+  });
+
+  it('pendientes del resumen no cuenta las descartadas', async () => {
+    const { service, solicitudes } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
+    await service.resumen(AHORA);
+    expect(solicitudes.count).toHaveBeenCalledWith({ where: { contactado: false, descartadoEn: IsNull() } });
+  });
+
+  it('motivos de descarte de los últimos 90 días, agrupados en SQL y de mayor a menor', async () => {
+    const { service, qbMotivos } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
+    const r = await service.resumen(AHORA);
+    expect(r.motivosDescarte).toEqual([{ motivo: 'PRECIO', total: 3 }, { motivo: 'OTRO', total: 1 }]);
+    expect(qbMotivos.where).toHaveBeenCalledWith('s.descartadoEn >= :desde', { desde: new Date(AHORA.getTime() - 90 * 24 * 60 * 60 * 1000) });
+    expect(qbMotivos.groupBy).toHaveBeenCalledWith('s.motivoDescarte');
+    expect(qbMotivos.orderBy).toHaveBeenCalledWith('total', 'DESC');
   });
 
   // El inventario es de venta; los arriendos (y las casas de particulares, que siempre lo son) no suman unidades.
@@ -168,13 +186,26 @@ describe('MetricasService', () => {
         enCurso: 2, ventasMes: 1,
         porCerrar: [{ id: 'r1', idSolicitud: 's9', nombre: 'Eva', apellido: 'Díaz', lote: 'Lote 4', creadoEn: new Date(2026, 10, 1), modelo: 'Aurora', proyecto: 'Los Robles' }],
       },
+      paraLlamar: {
+        total: 6,
+        solicitudes: [{ id: 'l1', nombre: 'Rosa', apellido: 'Mena', celular: '+56922222222', proximoContacto: '2026-11-10', modelo: 'Aurora', proyecto: 'Los Robles' }],
+      },
     });
-    expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ where: { contactado: false }, order: { creadoEn: 'ASC' }, take: 5 }));
+    expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ where: { contactado: false, descartadoEn: IsNull() }, order: { creadoEn: 'ASC' }, take: 5 }));
+    expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      where: { proximoContacto: LessThanOrEqual('2026-11-12'), descartadoEn: IsNull() }, order: { proximoContacto: 'ASC', creadoEn: 'ASC' }, take: 5,
+    }));
     expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ take: 8, order: { visitaPreferida: 'ASC' } }));
     expect(reservas.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ where: { estado: 'RESERVADA' }, order: { creadoEn: 'ASC' } }));
     expect(solicitudes.count).toHaveBeenCalledWith({ where: { creadoEn: expect.objectContaining({ _value: chile('2026-11-12T00:00:00-03:00') }) } });
     expect(solicitudes.count).toHaveBeenCalledWith({ where: { creadoEn: expect.objectContaining({ _value: chile('2026-11-09T00:00:00-03:00') }) } });
     expect(reservas.count).toHaveBeenCalledWith({ where: { estado: 'VENDIDA', actualizadoEn: expect.objectContaining({ _value: chile('2026-11-01T00:00:00-03:00') }) } });
+  });
+
+  it('para llamar hoy usa el día de Chile: a las 23:30 sigue siendo hoy aunque en UTC ya sea mañana', async () => {
+    const { service, solicitudes } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
+    await service.seguimiento(chile('2026-11-12T23:30:00-03:00'));
+    expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ where: { proximoContacto: LessThanOrEqual('2026-11-12'), descartadoEn: IsNull() } }));
   });
 
   it('inicioSemana: lunes 00:00 de Chile, también si el día ya es lunes o domingo', () => {

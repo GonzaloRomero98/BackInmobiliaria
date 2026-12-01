@@ -60,6 +60,12 @@ describe('ReservaService', () => {
       expect(manager.save).not.toHaveBeenCalled();
     });
 
+    it('una solicitud descartada no se reserva hasta reactivarla', async () => {
+      manager.findOne.mockResolvedValueOnce({ id: ID_SOLICITUD, modeloCasa: { id: 'm1' }, descartadoEn: new Date() });
+      await expect(service.crear(dto)).rejects.toThrow(new ConflictException('Reactiva la solicitud antes de reservar'));
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
     it('con solicitud inexistente lanza NotFoundException', async () => {
       manager.findOne.mockResolvedValueOnce(null);
       await expect(service.crear(dto)).rejects.toBeInstanceOf(NotFoundException);

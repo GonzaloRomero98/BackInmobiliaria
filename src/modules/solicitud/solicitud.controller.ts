@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
-import { Request } from "express";
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import type { Request, Response } from "express";
 import { Throttle } from "@nestjs/throttler";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { SolicitudService } from "./solicitud.service";
@@ -15,6 +15,8 @@ import { ActualizarVisitaDto } from "./dto/actualizarVisita.dto";
 import { CrearCotizacionDto } from "./dto/crearCotizacion.dto";
 import { CorregirDatosSolicitudDto } from "./dto/corregirDatosSolicitud.dto";
 import { EliminarPorCorreoDto } from "./dto/eliminarPorCorreo.dto";
+import { DescartarSolicitudDto } from "./dto/descartarSolicitud.dto";
+import { ProximoContactoDto } from "./dto/proximoContacto.dto";
 
 type RequestConUsuario = Request & {user:{id:string, correo:string, rol:string}};
 
@@ -104,6 +106,33 @@ export class SolicitudController{
     @Roles(RolUsuario.SECRETARIO, RolUsuario.ADMIN)
     emitirCotizacion(@Param('id',ParseUUIDPipe) id:string, @Body() dto:CrearCotizacionDto, @Req() req:RequestConUsuario){
         return this.solicitudService.emitirCotizacion(id, dto, req.user.id);
+    }
+
+    // La auditoría guarda el motivo, no el texto libre de "Otro".
+    @Patch(':id/descarte')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(RolUsuario.SECRETARIO, RolUsuario.ADMIN)
+    async descartar(@Param('id',ParseUUIDPipe) id:string, @Body() dto:DescartarSolicitudDto, @Res({passthrough:true}) res:Response){
+        const solicitud = await this.solicitudService.descartar(id, dto);
+        res.locals.auditoriaDetalle = {motivo:dto.motivo};
+        return solicitud;
+    }
+
+    @Delete(':id/descarte')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(RolUsuario.SECRETARIO, RolUsuario.ADMIN)
+    reactivar(@Param('id',ParseUUIDPipe) id:string){
+        return this.solicitudService.reactivar(id);
+    }
+
+    @Patch(':id/proximo-contacto')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(RolUsuario.SECRETARIO, RolUsuario.ADMIN)
+    agendarContacto(@Param('id',ParseUUIDPipe) id:string, @Body() dto:ProximoContactoDto){
+        return this.solicitudService.agendarContacto(id, dto.fecha);
     }
 
     // Derecho de rectificación: corrige nombre, apellido, correo o celular.

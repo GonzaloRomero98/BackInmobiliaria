@@ -19,6 +19,7 @@ import { HorariosSala1794400000000 } from "./1794400000000-HorariosSala";
 import { NombresUnicos1794500000000 } from "./1794500000000-NombresUnicos";
 import { RestriccionesEIndices1794600000000 } from "./1794600000000-RestriccionesEIndices";
 import { Arriendo1794700000000 } from "./1794700000000-Arriendo";
+import { SeguimientoEjecutivo1794800000000 } from "./1794800000000-SeguimientoEjecutivo";
 
 // Las migraciones se registran a mano y en orden. Al generar una nueva hay que agregarla aquí.
 export const migraciones: (new () => MigrationInterface)[] = [
@@ -42,4 +43,5 @@ export const migraciones: (new () => MigrationInterface)[] = [
     NombresUnicos1794500000000,
     RestriccionesEIndices1794600000000,
     Arriendo1794700000000,
+    SeguimientoEjecutivo1794800000000,
 ];

@@ -19,3 +19,31 @@ export enum EstadoVisita{
 export const ETIQUETA_VISITA: Record<EstadoVisita, string> = {
     POR_CONFIRMAR: 'Por confirmar', CONFIRMADA: 'Confirmada', ASISTIO: 'Asistió', NO_ASISTIO: 'No asistió',
 };
+
+export enum MotivoDescarte{
+    PRECIO = 'PRECIO',
+    CREDITO = 'CREDITO',
+    UBICACION = 'UBICACION',
+    OTRA_OPCION = 'OTRA_OPCION',
+    NO_RESPONDE = 'NO_RESPONDE',
+    OTRO = 'OTRO',
+}
+
+export const ETIQUETA_MOTIVO_DESCARTE: Record<MotivoDescarte, string> = {
+    PRECIO: 'Precio', CREDITO: 'No califica al crédito', UBICACION: 'Ubicación',
+    OTRA_OPCION: 'Compró o arrendó en otro lado', NO_RESPONDE: 'No responde', OTRO: 'Otro',
+};
+
+// Se calcula con lo que ya registra el ejecutivo (ver etapa.ts); no se guarda.
+export enum EtapaSolicitud{
+    NUEVO = 'NUEVO',
+    CONTACTADO = 'CONTACTADO',
+    VISITO = 'VISITO',
+    COTIZADO = 'COTIZADO',
+    RESERVO = 'RESERVO',
+    DESCARTADO = 'DESCARTADO',
+}
+
+export const ETIQUETA_ETAPA: Record<EtapaSolicitud, string> = {
+    NUEVO: 'Nuevo', CONTACTADO: 'Contactado', VISITO: 'Visitó', COTIZADO: 'Cotizado', RESERVO: 'Reservó', DESCARTADO: 'Descartado',
+};

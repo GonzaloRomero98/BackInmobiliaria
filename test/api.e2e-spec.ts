@@ -2,7 +2,7 @@ import { Test } from '@nestjs/testing';
 import { INestApplication, ServiceUnavailableException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { getDataSourceToken } from '@nestjs/typeorm';
-import { QueryFailedError } from 'typeorm';
+import { IsNull, Not, QueryFailedError } from 'typeorm';
 import { getStorageToken, ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -221,6 +221,9 @@ describe('API (e2e, BD simulada)', () => {
       ['patch', `/api/solicitudes/${UUID}/visita`],
       ['post', `/api/solicitudes/${UUID}/cotizaciones`],
       ['patch', `/api/solicitudes/${UUID}`],
+      ['patch', `/api/solicitudes/${UUID}/descarte`],
+      ['delete', `/api/solicitudes/${UUID}/descarte`],
+      ['patch', `/api/solicitudes/${UUID}/proximo-contacto`],
     ];
 
     it.each(RUTAS)('%s %s sin sesión -> 401', (metodo, ruta) => http()[metodo](ruta).send({}).expect(401));
@@ -248,6 +251,8 @@ describe('API (e2e, BD simulada)', () => {
       ['get', `/api/solicitudes/${UUID}`], ['patch', `/api/solicitudes/${UUID}/contactado`], ['post', `/api/solicitudes/${UUID}/notas`],
       ['patch', `/api/solicitudes/${UUID}/visita`], ['post', `/api/solicitudes/${UUID}/cotizaciones`], ['patch', `/api/solicitudes/${UUID}`],
       ['delete', '/api/solicitudes'], ['delete', `/api/solicitudes/${UUID}`],
+      ['patch', `/api/solicitudes/${UUID}/descarte`], ['delete', `/api/solicitudes/${UUID}/descarte`],
+      ['patch', `/api/solicitudes/${UUID}/proximo-contacto`],
       ['get', '/api/ubicacion/direccion'],
       ['get', '/api/usuarios'], ['post', '/api/usuarios'], ['patch', `/api/usuarios/${UUID}`],
     ];
@@ -266,7 +271,23 @@ describe('API (e2e, BD simulada)', () => {
     });
   });
 
+  describe('registro de propietarios cerrado', () => {
+    afterEach(() => { delete process.env.REGISTRO_PROPIETARIOS; });
+
+    it.each([undefined, '', 'cerrado', 'true'])('con REGISTRO_PROPIETARIOS=%s, registro y confirmar -> 404 sin tocar usuarios', async (valor) => {
+      if (valor !== undefined) process.env.REGISTRO_PROPIETARIOS = valor;
+      // Cuerpo vacío: el 404 llega antes que la validación, así no se distingue de una ruta que no existe.
+      await http().post('/api/auth/registro').send({}).expect(404);
+      await http().post('/api/auth/confirmar').send({}).expect(404);
+      expect(repo(Usuario).save).not.toHaveBeenCalled();
+      expect(repo(Usuario).update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('registro de propietarios', () => {
+    beforeAll(() => { process.env.REGISTRO_PROPIETARIOS = 'abierto'; });
+    afterAll(() => { delete process.env.REGISTRO_PROPIETARIOS; });
+
     const datos = {
       nombre: 'Ana Pérez', correo: 'Ana@Correo.cl ', contrasena: 'Inmocap2026x',
       rut: '11.111.111-1', celular: '9 1234 5678', aceptaPrivacidad: true,
@@ -1072,15 +1093,15 @@ describe('API (e2e, BD simulada)', () => {
     it('GET con ADMIN -> 200; SECRETARIO -> 403', async () => {
       const qb = { innerJoin: jest.fn(), select: jest.fn(), addSelect: jest.fn(), where: jest.fn(), groupBy: jest.fn(), addGroupBy: jest.fn(), orderBy: jest.fn(), limit: jest.fn(), getRawMany: jest.fn().mockResolvedValue([]) };
       for (const m of ['innerJoin', 'select', 'addSelect', 'where', 'groupBy', 'addGroupBy', 'orderBy', 'limit'] as const) qb[m].mockReturnValue(qb);
-      // Solo "más solicitados" usa query builder; las semanas se arman desde find (vacío por defecto).
-      repo(Solicitud).createQueryBuilder.mockReturnValueOnce(qb);
+      // "Más solicitados" y los motivos de descarte usan query builder; las semanas se arman desde find (vacío por defecto).
+      repo(Solicitud).createQueryBuilder.mockReturnValueOnce(qb).mockReturnValueOnce(qb);
       const qbCasas = { select: jest.fn(), addSelect: jest.fn(), where: jest.fn(), getRawOne: jest.fn().mockResolvedValue({ unidades: '4', reservados: '1', vendidos: null }) };
       for (const m of ['select', 'addSelect', 'where'] as const) qbCasas[m].mockReturnValue(qbCasas);
       repo(ModeloCasa).createQueryBuilder.mockReturnValueOnce(qbCasas);
       const res = await http().get('/api/metricas').set(auth(adminToken)).expect(200);
       expect(res.body).toMatchObject({
         solicitudes: { pendientes: 0 }, modelos: { publicados: 0, unidades: 4, disponibles: 3, reservados: 1, vendidos: 0 }, masSolicitados: [],
-        reservas: { reservasMes: 0, ventasMes: 0 }, visitas: { proximos7Dias: 0, proximas: [] },
+        reservas: { reservasMes: 0, ventasMes: 0 }, visitas: { proximos7Dias: 0, proximas: [] }, motivosDescarte: [],
       });
       expect(res.body.solicitudes.porSemana).toHaveLength(8);
       await esperarAuditoria();
@@ -1106,6 +1127,7 @@ describe('API (e2e, BD simulada)', () => {
       const res = await http().get('/api/metricas/seguimiento').set(auth(secretarioToken)).expect(200);
       expect(res.body).toMatchObject({
         solicitudes: { pendientes: 0, porContactar: [] }, visitas: { proximos7Dias: 0, proximas: [] }, reservas: { enCurso: 0, porCerrar: [] },
+        paraLlamar: { total: 0, solicitudes: [] },
       });
       await esperarAuditoria();
       expect(repo(Auditoria).create).toHaveBeenCalledWith(expect.objectContaining({ accion: 'GET /api/metricas/seguimiento', idUsuario: 'sec-id' }));
@@ -1234,10 +1256,12 @@ describe('API (e2e, BD simulada)', () => {
       repo(Solicitud).findAndCount.mockResolvedValue([[{ id: UUID }], 41]);
       repo(Solicitud).count.mockResolvedValue(3);
       const res = await http().get('/api/solicitudes').set(auth(secretarioToken)).expect(200);
-      expect(res.body).toEqual({ solicitudes: [{ id: UUID }], total: 41, pendientes: 3, pagina: 1, limite: 20 });
+      expect(res.body).toEqual({ solicitudes: [{ id: UUID, etapa: 'NUEVO' }], total: 41, pendientes: 3, pagina: 1, limite: 20 });
 
       await http().get('/api/solicitudes?pagina=3&limite=10&filtro=contactados').set(auth(secretarioToken)).expect(200);
-      expect(repo(Solicitud).findAndCount).toHaveBeenLastCalledWith(expect.objectContaining({ skip: 20, take: 10, where: { contactado: true } }));
+      expect(repo(Solicitud).findAndCount).toHaveBeenLastCalledWith(expect.objectContaining({ skip: 20, take: 10, where: { contactado: true, descartadoEn: IsNull() } }));
+      await http().get('/api/solicitudes?filtro=descartados').set(auth(secretarioToken)).expect(200);
+      expect(repo(Solicitud).findAndCount).toHaveBeenLastCalledWith(expect.objectContaining({ where: { descartadoEn: Not(IsNull()) } }));
 
       for (const q of ['pagina=0', 'pagina=x', 'limite=101', 'filtro=borradas']) {
         await http().get(`/api/solicitudes?${q}`).set(auth(secretarioToken)).expect(400);
@@ -1266,6 +1290,54 @@ describe('API (e2e, BD simulada)', () => {
     it('PATCH contactado con ADMIN -> 200', async () => {
       repo(Solicitud).findOne.mockResolvedValue({ id: UUID, contactado: false });
       await http().patch(`/api/solicitudes/${UUID}/contactado`).set(auth(adminToken)).expect(200);
+    });
+
+    describe('descarte y próximo contacto', () => {
+      const activa = () => ({ id: UUID, contactado: true, reservas: [], proximoContacto: null, descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null });
+
+      it('PATCH descarte (SECRETARIO): guarda el motivo y la auditoría lo nombra sin el texto libre', async () => {
+        repo(Solicitud).findOne.mockResolvedValue(activa());
+        repo(Auditoria).create.mockClear();
+        const res = await http().patch(`/api/solicitudes/${UUID}/descarte`).set(auth(secretarioToken))
+          .send({ motivo: 'OTRO', detalle: ' Se mudó ' }).expect(200);
+        expect(res.body).toMatchObject({ motivoDescarte: 'OTRO', motivoDescarteDetalle: 'Se mudó' });
+        await esperarAuditoria();
+        expect(repo(Auditoria).create).toHaveBeenCalledWith(expect.objectContaining({
+          accion: `PATCH /api/solicitudes/${UUID}/descarte`, idUsuario: 'sec-id', detalle: { motivo: 'OTRO' },
+        }));
+      });
+
+      it.each([
+        ['motivo inválido', { motivo: 'CARO' }],
+        ['OTRO sin detalle', { motivo: 'OTRO' }],
+      ])('PATCH descarte con %s -> 400', (_caso, cuerpo) =>
+        http().patch(`/api/solicitudes/${UUID}/descarte`).set(auth(secretarioToken)).send(cuerpo).expect(400));
+
+      it('PATCH descarte con reserva activa -> 409; ya descartada -> 409', async () => {
+        repo(Solicitud).findOne.mockResolvedValue({ ...activa(), reservas: [{ estado: 'RESERVADA' }] });
+        const res = await http().patch(`/api/solicitudes/${UUID}/descarte`).set(auth(adminToken)).send({ motivo: 'PRECIO' }).expect(409);
+        expect(res.body.message).toBe('Anula la reserva antes de descartar');
+        repo(Solicitud).findOne.mockResolvedValue({ ...activa(), descartadoEn: new Date(), motivoDescarte: 'PRECIO' });
+        await http().patch(`/api/solicitudes/${UUID}/descarte`).set(auth(adminToken)).send({ motivo: 'PRECIO' }).expect(409);
+      });
+
+      it('DELETE descarte reactiva (ADMIN y SECRETARIO)', async () => {
+        repo(Solicitud).findOne.mockResolvedValue({ ...activa(), descartadoEn: new Date(), motivoDescarte: 'PRECIO' });
+        const res = await http().delete(`/api/solicitudes/${UUID}/descarte`).set(auth(secretarioToken)).expect(200);
+        expect(res.body).toMatchObject({ descartadoEn: null, motivoDescarte: null });
+        await http().delete(`/api/solicitudes/${UUID}/descarte`).set(auth(adminToken)).expect(200);
+      });
+
+      it('PATCH proximo-contacto: fecha o null; formato inválido o sin fecha -> 400', async () => {
+        repo(Solicitud).findOne.mockResolvedValue(activa());
+        const manana = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+        const res = await http().patch(`/api/solicitudes/${UUID}/proximo-contacto`).set(auth(secretarioToken)).send({ fecha: manana }).expect(200);
+        expect(res.body.proximoContacto).toBe(manana);
+        await http().patch(`/api/solicitudes/${UUID}/proximo-contacto`).set(auth(secretarioToken)).send({ fecha: null }).expect(200);
+        for (const cuerpo of [{}, { fecha: '03-12-2026' }, { fecha: '2026-13-01' }]) {
+          await http().patch(`/api/solicitudes/${UUID}/proximo-contacto`).set(auth(secretarioToken)).send(cuerpo).expect(400);
+        }
+      });
     });
 
     describe('derecho de supresión', () => {

@@ -32,8 +32,16 @@ describe('describirAccion', () => {
     ['GET', '/api/usuarios', 'Consultó la lista de usuarios'],
     ['POST', '/api/auth/registro', 'Pidió crear una cuenta de propietario'],
     ['POST', '/api/auth/confirmar', 'Confirmó el correo de su cuenta'],
+    ['PATCH', `/api/solicitudes/${ID}/descarte`, 'Descartó una solicitud'],
+    ['DELETE', `/api/solicitudes/${ID}/descarte`, 'Reactivó una solicitud'],
+    ['PATCH', `/api/solicitudes/${ID}/proximo-contacto`, 'Agendó el próximo contacto de una solicitud'],
   ])('%s %s', (metodo, ruta, esperado) => {
     expect(describirAccion(registro(metodo, ruta), nombres)).toBe(esperado);
+  });
+
+  it('el descarte dice el motivo que dejó el controlador (sin el texto libre)', () => {
+    expect(describirAccion(registro('PATCH', `/api/solicitudes/${ID}/descarte`, { detalle: { motivo: 'OTRA_OPCION' } }), nombres))
+      .toBe('Descartó una solicitud (Compró o arrendó en otro lado)');
   });
 
   it('un recurso eliminado se nombra con el nombre guardado en el detalle', () => {

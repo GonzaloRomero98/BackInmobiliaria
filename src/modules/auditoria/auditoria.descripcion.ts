@@ -1,4 +1,5 @@
 import { Auditoria } from "./entities/auditoria.entity";
+import { ETIQUETA_MOTIVO_DESCARTE, MotivoDescarte } from "../solicitud/solicitud.enum";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -48,6 +49,8 @@ const DESCRIPCIONES: Record<string, Texto> = {
     'POST solicitudes/:id/notas': () => 'Agregó una nota a una solicitud',
     'PATCH solicitudes/:id/visita': () => 'Actualizó la visita de una solicitud',
     'POST solicitudes/:id/cotizaciones': () => 'Emitió una cotización',
+    'DELETE solicitudes/:id/descarte': () => 'Reactivó una solicitud',
+    'PATCH solicitudes/:id/proximo-contacto': () => 'Agendó el próximo contacto de una solicitud',
     'PATCH solicitudes/:id': () => 'Corrigió los datos de contacto de una solicitud',
     'DELETE solicitudes': () => 'Eliminó las solicitudes de un titular (derecho de supresión)',
     'DELETE solicitudes/:id': () => 'Eliminó una solicitud',
@@ -91,6 +94,10 @@ export function describirAccion(r: RegistroDescribible, nombres: ReadonlyMap<str
     const ruta = analizarRuta(r.ruta);
     if (!ruta || !r.metodo) return null;
     if (r.metodo === 'POST' && ruta.patron === 'auth/login') return describirLogin(r.estado, r.exito);
+    if (r.metodo === 'PATCH' && ruta.patron === 'solicitudes/:id/descarte') {
+        const motivo = ETIQUETA_MOTIVO_DESCARTE[r.detalle?.motivo as MotivoDescarte];
+        return motivo ? `Descartó una solicitud (${motivo})` : 'Descartó una solicitud';
+    }
 
     const texto = DESCRIPCIONES[`${r.metodo} ${ruta.patron}`];
     if (!texto) return null;

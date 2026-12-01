@@ -17,14 +17,19 @@ import { Cotizacion, DatosCotizacion } from "./entities/cotizacion.entity";
 import { CrearSolicitudPanelDto } from "./dto/crearSolicitudPanel.dto";
 import { ActualizarVisitaDto } from "./dto/actualizarVisita.dto";
 import { CrearCotizacionDto } from "./dto/crearCotizacion.dto";
-import { ETIQUETA_ORIGEN, ETIQUETA_VISITA, EstadoVisita, OrigenSolicitud } from "./solicitud.enum";
+import { ETIQUETA_ETAPA, ETIQUETA_MOTIVO_DESCARTE, ETIQUETA_ORIGEN, ETIQUETA_VISITA, EstadoVisita, MotivoDescarte, OrigenSolicitud } from "./solicitud.enum";
 import { CorreoService, nombreParaSaludo } from "../correo/correo.service";
 import { dentroDeHorario } from "../proyecto/horarioSala";
 import { TipoOperacion } from "../modeloCasa/modelo-casa.enum";
+import { calcularEtapa, SIN_CONTACTAR, tieneReservaActiva } from "./etapa";
+import { DescartarSolicitudDto } from "./dto/descartarSolicitud.dto";
 
 const fechaHoraChile = (fecha: Date) => fecha.toLocaleString('es-CL', {
     timeZone:'America/Santiago', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
 });
+// "AAAA-MM-DD" del día en Chile, no en UTC (el servidor corre en UTC).
+const diaChile = (fecha: Date) => fecha.toLocaleDateString('en-CA', {timeZone:'America/Santiago'});
+const PROXIMO_CONTACTO_DIAS_MAXIMOS = 180;
 // Para el cliente se usa una fecha más legible, por ejemplo "martes, 24 de noviembre, 11:00".
 const fechaParaCliente = (fecha: Date) => fecha.toLocaleString('es-CL', {
     timeZone:'America/Santiago', weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
@@ -154,7 +159,17 @@ export class SolicitudService{
     }
 
     async resumen():Promise<{pendientes:number}>{
-        return {pendientes: await this.solicitudRepository.count({where:{contactado:false}})};
+        return {pendientes: await this.solicitudRepository.count({where:SIN_CONTACTAR})};
+    }
+
+    // Ids de las solicitudes con al menos una cotización, en una sola consulta (sin ids: todas, para el CSV).
+    private async conCotizacion(ids?:string[]):Promise<Set<string>>{
+        if(ids?.length === 0) return new Set();
+        const cotizaciones = await this.cotizacionRepository.find({
+            select:{id:true, solicitud:{id:true}}, relations:{solicitud:true}, loadEagerRelations:false,
+            where:ids ? {solicitud:{id:In(ids)}} : {},
+        });
+        return new Set(cotizaciones.map((c) => c.solicitud.id));
     }
 
     mostrarSolicitudes(): Promise<Solicitud[]>{
@@ -168,11 +183,13 @@ export class SolicitudService{
                 terminos.map((_, i) => `concat_ws(' ', s.nombre, s.apellido, s.correo, s.celular) ILIKE :termino${i}`).join(' AND ')})`,
                 Object.fromEntries(terminos.map((t, i) => [`termino${i}`, `%${escaparLike(t)}%`]))),
         };
+        // Las descartadas solo se ven en "Todas" y en "Descartados".
         const where = {
             ...{
-                pendientes:{contactado:false},
-                contactados:{contactado:true},
-                visita:{visitaPreferida:Not(IsNull())},
+                pendientes:SIN_CONTACTAR,
+                contactados:{contactado:true, descartadoEn:IsNull()},
+                visita:{visitaPreferida:Not(IsNull()), descartadoEn:IsNull()},
+                descartados:{descartadoEn:Not(IsNull())},
                 todas:{},
             }[filtro],
             ...coincide,
@@ -184,9 +201,13 @@ export class SolicitudService{
                 order:{creadoEn:'DESC', id:'ASC'},
                 skip:(pagina - 1) * limite, take:limite,
             }),
-            this.solicitudRepository.count({where:{contactado:false}}),
+            this.solicitudRepository.count({where:SIN_CONTACTAR}),
         ]);
-        return {solicitudes, total, pendientes, pagina, limite};
+        const cotizadas = await this.conCotizacion(solicitudes.map((s) => s.id));
+        return {
+            solicitudes:solicitudes.map((s) => ({...s, etapa:calcularEtapa(s, cotizadas.has(s.id))})),
+            total, pendientes, pagina, limite,
+        };
     }
 
     async obtenerSolicitud(id:string){
@@ -206,7 +227,58 @@ export class SolicitudService{
                 select:{id:true, folio:true, datos:true, creadoEn:true, usuario:{id:true, nombre:true}},
             }),
         ]);
-        return {...solicitud, notas, cotizaciones};
+        return {...solicitud, etapa:calcularEtapa(solicitud, cotizaciones.length > 0), notas, cotizaciones};
+    }
+
+    private async buscar(id:string, relations?:{reservas:true}):Promise<Solicitud>{
+        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations});
+        if(!solicitud){
+            throw new NotFoundException('Solicitud no encontrada');
+        }
+        return solicitud;
+    }
+
+    // No cambia "contactado". Una reserva activa se anula antes, para que el descarte no quede encima de un contrato.
+    // shortcut: no bloquea la fila; una reserva creada en el mismo instante por otra persona podría quedar en una descartada. Si pasa, bloquear la solicitud en ambos lados.
+    async descartar(id:string, {motivo, detalle}:DescartarSolicitudDto):Promise<Solicitud>{
+        const solicitud = await this.buscar(id, {reservas:true});
+        if(solicitud.descartadoEn){
+            throw new ConflictException('La solicitud ya está descartada');
+        }
+        if(tieneReservaActiva(solicitud.reservas)){
+            throw new ConflictException('Anula la reserva antes de descartar');
+        }
+        solicitud.descartadoEn = new Date();
+        solicitud.motivoDescarte = motivo;
+        solicitud.motivoDescarteDetalle = motivo === MotivoDescarte.OTRO ? detalle! : null;
+        solicitud.proximoContacto = null;
+        return this.solicitudRepository.save(solicitud);
+    }
+
+    async reactivar(id:string):Promise<Solicitud>{
+        const solicitud = await this.buscar(id);
+        solicitud.descartadoEn = null;
+        solicitud.motivoDescarte = null;
+        solicitud.motivoDescarteDetalle = null;
+        return this.solicitudRepository.save(solicitud);
+    }
+
+    // La fecha llega como "AAAA-MM-DD" y se compara con el día de hoy en Chile.
+    async agendarContacto(id:string, fecha:string | null):Promise<Solicitud>{
+        const solicitud = await this.buscar(id);
+        if(solicitud.descartadoEn){
+            throw new ConflictException('Reactiva la solicitud antes de agendar el próximo contacto');
+        }
+        if(fecha !== null){
+            const hoy = diaChile(new Date());
+            const [anio, mes, dia] = hoy.split('-').map(Number);
+            const maximo = new Date(Date.UTC(anio, mes - 1, dia + PROXIMO_CONTACTO_DIAS_MAXIMOS)).toISOString().slice(0, 10);
+            if(fecha < hoy || fecha > maximo){
+                throw new BadRequestException(`El próximo contacto debe ser entre hoy y los próximos ${PROXIMO_CONTACTO_DIAS_MAXIMOS} días`);
+            }
+        }
+        solicitud.proximoContacto = fecha;
+        return this.solicitudRepository.save(solicitud);
     }
 
     async agregarNota(id:string, texto:string, idUsuario:string):Promise<NotaSolicitud>{
@@ -284,13 +356,15 @@ export class SolicitudService{
 
     // CSV con ";" y BOM para que Excel en español lo abra con columnas y tildes correctas. La exportación queda auditada.
     async exportarCsv(usuario:{id:string, correo:string, rol:string}):Promise<string>{
-        const solicitudes = await this.mostrarSolicitudes();
+        const [solicitudes, cotizadas] = await Promise.all([this.mostrarSolicitudes(), this.conCotizacion()]);
         const filas = [
-            ['Fecha', 'Nombre', 'Apellido', 'Correo', 'Celular', 'Proyecto', 'Modelo', 'Mensaje', 'Estado', 'Visita preferida', 'Estado visita', 'Origen'],
+            ['Fecha', 'Nombre', 'Apellido', 'Correo', 'Celular', 'Proyecto', 'Modelo', 'Mensaje', 'Etapa', 'Motivo de descarte', 'Próximo contacto', 'Visita preferida', 'Estado visita', 'Origen'],
             ...solicitudes.map((s) => [
                 s.creadoEn.toISOString(), s.nombre, s.apellido, s.correo, s.celular,
                 s.modeloCasa?.proyecto?.nombre ?? '', s.modeloCasa?.nombreModelo ?? '', s.mensaje ?? '',
-                s.contactado ? 'Contactado' : 'Pendiente',
+                ETIQUETA_ETAPA[calcularEtapa(s, cotizadas.has(s.id))],
+                s.motivoDescarte ? [ETIQUETA_MOTIVO_DESCARTE[s.motivoDescarte], s.motivoDescarteDetalle].filter(Boolean).join(': ') : '',
+                s.proximoContacto ?? '',
                 s.visitaPreferida?.toISOString() ?? '',
                 s.visitaEstado ? ETIQUETA_VISITA[s.visitaEstado] : '',
                 ETIQUETA_ORIGEN[s.origen] ?? '',
@@ -372,14 +446,13 @@ export class SolicitudService{
     // Mejora pendiente: si la API está caída a las 9:00 ese día no se envía; para reintentar habría que guardar "recordatorio enviado".
     @Cron('0 9 * * *', {timeZone:'America/Santiago'})
     async enviarRecordatorios():Promise<number>{
-        const dia = (fecha:Date) => fecha.toLocaleDateString('en-CA', {timeZone:'America/Santiago'});
         const ahora = Date.now();
-        const manana = dia(new Date(ahora + 24 * 60 * 60 * 1000));
+        const manana = diaChile(new Date(ahora + 24 * 60 * 60 * 1000));
         const candidatas = await this.solicitudRepository.find({
             where:{visitaEstado:EstadoVisita.CONFIRMADA, visitaPreferida:Between(new Date(ahora), new Date(ahora + 36 * 60 * 60 * 1000))},
             relations:{modeloCasa:{proyecto:true}},
         });
-        const visitas = candidatas.filter((s) => dia(s.visitaPreferida!) === manana);
+        const visitas = candidatas.filter((s) => diaChile(s.visitaPreferida!) === manana);
         visitas.forEach((s) => this.avisarVisita(s, true, true));
         return visitas.length;
     }

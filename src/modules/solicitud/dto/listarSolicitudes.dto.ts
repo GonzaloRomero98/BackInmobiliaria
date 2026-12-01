@@ -1,7 +1,7 @@
 import { Transform, Type } from "class-transformer";
 import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
 
-export const FILTROS_SOLICITUD = ['pendientes', 'contactados', 'visita', 'todas'] as const;
+export const FILTROS_SOLICITUD = ['pendientes', 'contactados', 'visita', 'descartados', 'todas'] as const;
 export type FiltroSolicitud = typeof FILTROS_SOLICITUD[number];
 
 export class ListarSolicitudesDto{

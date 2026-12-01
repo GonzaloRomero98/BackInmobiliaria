@@ -17,6 +17,9 @@ export class ReservaService{
             if(!solicitud){
                 throw new NotFoundException('Solicitud no encontrada');
             }
+            if(solicitud.descartadoEn){
+                throw new ConflictException('Reactiva la solicitud antes de reservar');
+            }
 
             // Primero se bloquea el modelo y después se revisa, así dos reservas para la misma solicitud no pasan al mismo tiempo.
             const modelo = await this.bloquearModelo(manager, solicitud.modeloCasa.id);

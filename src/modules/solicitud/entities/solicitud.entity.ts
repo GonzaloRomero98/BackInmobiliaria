@@ -1,8 +1,12 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from "typeorm";
+import { Check, Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from "typeorm";
 import { ModeloCasa } from "../../modeloCasa/entities/modeloCasa.entity";
 import { Reserva } from "../../reserva/entities/reserva.entity";
-import { EstadoVisita, OrigenSolicitud } from "../solicitud.enum";
+import { EstadoVisita, MotivoDescarte, OrigenSolicitud } from "../solicitud.enum";
 
+// Los mismos CHECK que crea la migración SeguimientoEjecutivo1794800000000.
+@Check('CK_solicitud_motivo_descarte', `"motivo_descarte" IS NULL OR "motivo_descarte" IN ('PRECIO','CREDITO','UBICACION','OTRA_OPCION','NO_RESPONDE','OTRO')`)
+@Check('CK_solicitud_descarte', `("descartado_en" IS NULL) = ("motivo_descarte" IS NULL)`)
+@Check('CK_solicitud_motivo_detalle', `COALESCE("motivo_descarte" = 'OTRO', false) = ("motivo_descarte_detalle" IS NOT NULL)`)
 @Entity('solicitud')
 export class Solicitud{
     @PrimaryGeneratedColumn('uuid')
@@ -38,6 +42,21 @@ export class Solicitud{
 
     @Column({type:'varchar', length:20, default:OrigenSolicitud.WEB})
     origen: OrigenSolicitud;
+
+    // Día acordado para volver a llamar, "AAAA-MM-DD" (Postgres entrega las columnas date como texto).
+    @Column({name:'proximo_contacto', type:'date', nullable:true})
+    proximoContacto: string | null;
+
+    // Si tiene valor, la solicitud está descartada; va siempre junto con el motivo.
+    @Column({name:'descartado_en', type:'timestamptz', nullable:true})
+    descartadoEn: Date | null;
+
+    @Column({name:'motivo_descarte', type:'varchar', length:20, nullable:true})
+    motivoDescarte: MotivoDescarte | null;
+
+    // Solo con el motivo OTRO.
+    @Column({name:'motivo_descarte_detalle', type:'varchar', length:200, nullable:true})
+    motivoDescarteDetalle: string | null;
 
     @CreateDateColumn({name:'creado_en'})
     creadoEn: Date;

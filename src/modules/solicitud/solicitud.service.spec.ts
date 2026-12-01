@@ -188,24 +188,35 @@ describe('SolicitudService', () => {
 
     it('genera CSV con BOM y ";", escapa comillas y saltos, y audita la exportación', async () => {
       solicitudRepo.find.mockResolvedValue([{
-        creadoEn: new Date('2026-10-01T12:00:00Z'), nombre: 'Ana', apellido: 'Díaz', correo: 'a@b.cl', celular: '+56 9 1111 1111',
-        mensaje: 'Hola; "quiero"\nvisitar', contactado: false, visitaPreferida: null, visitaEstado: null, origen: 'WEB',
+        id: 's1', creadoEn: new Date('2026-10-01T12:00:00Z'), nombre: 'Ana', apellido: 'Díaz', correo: 'a@b.cl', celular: '+56 9 1111 1111',
+        mensaje: 'Hola; "quiero"\nvisitar', contactado: false, visitaPreferida: null, visitaEstado: null, origen: 'WEB', reservas: [],
+        proximoContacto: null, descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null,
         modeloCasa: { nombreModelo: 'Casa A', proyecto: { nombre: 'Los Robles' } },
       }, {
-        creadoEn: new Date('2026-10-02T12:00:00Z'), nombre: 'Luis', apellido: 'Soto', correo: 'l@s.cl', celular: '+56922222222',
-        mensaje: null, contactado: true, visitaPreferida: new Date('2026-10-10T18:30:00Z'), visitaEstado: 'CONFIRMADA', origen: 'TELEFONO',
+        id: 's2', creadoEn: new Date('2026-10-02T12:00:00Z'), nombre: 'Luis', apellido: 'Soto', correo: 'l@s.cl', celular: '+56922222222',
+        mensaje: null, contactado: true, visitaPreferida: new Date('2026-10-10T18:30:00Z'), visitaEstado: 'CONFIRMADA', origen: 'TELEFONO', reservas: [],
+        proximoContacto: '2026-10-12', descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null,
+        modeloCasa: { nombreModelo: 'Casa B', proyecto: { nombre: 'Los Robles' } },
+      }, {
+        id: 's3', creadoEn: new Date('2026-10-03T12:00:00Z'), nombre: 'Eva', apellido: 'Paz', correo: 'e@p.cl', celular: '+56933333333',
+        mensaje: null, contactado: true, visitaPreferida: null, visitaEstado: null, origen: 'WEB', reservas: [],
+        proximoContacto: null, descartadoEn: new Date('2026-10-20T12:00:00Z'), motivoDescarte: 'OTRO', motivoDescarteDetalle: 'Se mudó',
         modeloCasa: { nombreModelo: 'Casa B', proyecto: { nombre: 'Los Robles' } },
       }]);
+      cotizacionRepo.find.mockResolvedValue([{ solicitud: { id: 's2' } }]);
 
       const csv = await service.exportarCsv(usuario);
 
-      expect(csv.split('\r\n')[0]).toBe('﻿Fecha;Nombre;Apellido;Correo;Celular;Proyecto;Modelo;Mensaje;Estado;Visita preferida;Estado visita;Origen');
+      expect(csv.split('\r\n')[0]).toBe('﻿Fecha;Nombre;Apellido;Correo;Celular;Proyecto;Modelo;Mensaje;Etapa;Motivo de descarte;Próximo contacto;Visita preferida;Estado visita;Origen');
       expect(csv.split('\r\n')[1]).toBe(
-        '2026-10-01T12:00:00.000Z;Ana;Díaz;a@b.cl;+56 9 1111 1111;Los Robles;Casa A;"Hola; ""quiero""\nvisitar";Pendiente;;;Web',
+        '2026-10-01T12:00:00.000Z;Ana;Díaz;a@b.cl;+56 9 1111 1111;Los Robles;Casa A;"Hola; ""quiero""\nvisitar";Nuevo;;;;;Web',
       );
-      expect(csv.split('\r\n')[2]).toBe('2026-10-02T12:00:00.000Z;Luis;Soto;l@s.cl;+56922222222;Los Robles;Casa B;;Contactado;2026-10-10T18:30:00.000Z;Confirmada;Teléfono');
+      expect(csv.split('\r\n')[2]).toBe('2026-10-02T12:00:00.000Z;Luis;Soto;l@s.cl;+56922222222;Los Robles;Casa B;;Cotizado;;2026-10-12;2026-10-10T18:30:00.000Z;Confirmada;Teléfono');
+      expect(csv.split('\r\n')[3]).toBe('2026-10-03T12:00:00.000Z;Eva;Paz;e@p.cl;+56933333333;Los Robles;Casa B;;Descartado;Otro: Se mudó;;;;Web');
+      // Una sola consulta de cotizaciones para todo el archivo.
+      expect(cotizacionRepo.find).toHaveBeenCalledTimes(1);
       expect(auditoria.registrar).toHaveBeenCalledWith({
-        accion: 'EXPORTAR_SOLICITUDES', exito: true, idUsuario: 'u1', correo: 'a@x.cl', rol: 'SECRETARIO', detalle: { cantidad: 2 },
+        accion: 'EXPORTAR_SOLICITUDES', exito: true, idUsuario: 'u1', correo: 'a@x.cl', rol: 'SECRETARIO', detalle: { cantidad: 3 },
       });
     });
 
@@ -309,22 +320,44 @@ describe('SolicitudService', () => {
       solicitudRepo.findAndCount.mockResolvedValue([[{ id: 's21' }], 45]);
       solicitudRepo.count.mockResolvedValue(7);
       const res = await service.listarSolicitudes({ pagina: 3, limite: 20, filtro: 'todas' });
-      expect(res).toEqual({ solicitudes: [{ id: 's21' }], total: 45, pendientes: 7, pagina: 3, limite: 20 });
+      expect(res).toEqual({ solicitudes: [{ id: 's21', etapa: 'NUEVO' }], total: 45, pendientes: 7, pagina: 3, limite: 20 });
       expect(solicitudRepo.findAndCount.mock.calls[0][0]).toMatchObject({ skip: 40, take: 20, order: { creadoEn: 'DESC', id: 'ASC' }, where: {} });
-      expect(solicitudRepo.count).toHaveBeenCalledWith({ where: { contactado: false } });
+      expect(solicitudRepo.count).toHaveBeenCalledWith({ where: { contactado: false, descartadoEn: IsNull() } });
     });
 
+    // Las descartadas solo aparecen en "Todas" y en "Descartados".
     it.each([
-      ['pendientes', { contactado: false }],
-      ['contactados', { contactado: true }],
+      ['pendientes', { contactado: false, descartadoEn: IsNull() }],
+      ['contactados', { contactado: true, descartadoEn: IsNull() }],
+      ['visita', { visitaPreferida: Not(IsNull()), descartadoEn: IsNull() }],
+      ['descartados', { descartadoEn: Not(IsNull()) }],
     ] as const)('filtro %s va en la consulta', async (filtro, where) => {
       await service.listarSolicitudes({ pagina: 1, limite: 20, filtro });
       expect(solicitudRepo.findAndCount.mock.calls[0][0].where).toEqual(where);
     });
 
-    it('filtro visita pide visitaPreferida no nula', async () => {
-      await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'visita' });
-      expect(solicitudRepo.findAndCount.mock.calls[0][0].where).toEqual({ visitaPreferida: Not(IsNull()) });
+    it('calcula la etapa de la página con una sola consulta de cotizaciones (sin N+1)', async () => {
+      solicitudRepo.findAndCount.mockResolvedValue([[
+        { id: 'a', contactado: true, reservas: [] },
+        { id: 'b', contactado: true, reservas: [] },
+        { id: 'c', contactado: true, reservas: [{ estado: 'RESERVADA' }] },
+      ], 3]);
+      cotizacionRepo.find.mockResolvedValue([{ solicitud: { id: 'b' } }, { solicitud: { id: 'b' } }]);
+      const { solicitudes } = await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
+      expect(solicitudes.map((s) => s.etapa)).toEqual(['CONTACTADO', 'COTIZADO', 'RESERVO']);
+      expect(cotizacionRepo.find).toHaveBeenCalledTimes(1);
+      expect(cotizacionRepo.find.mock.calls[0][0].where).toEqual({ solicitud: { id: In(['a', 'b', 'c']) } });
+    });
+
+    it('con la página vacía no consulta cotizaciones', async () => {
+      await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
+      expect(cotizacionRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('el contador del menú no cuenta las descartadas', async () => {
+      solicitudRepo.count.mockResolvedValue(4);
+      expect(await service.resumen()).toEqual({ pendientes: 4 });
+      expect(solicitudRepo.count).toHaveBeenCalledWith({ where: { contactado: false, descartadoEn: IsNull() } });
     });
 
     it('buscar: cada palabra debe aparecer (AND), escapa comodines y se combina con el filtro', async () => {
@@ -514,6 +547,89 @@ describe('SolicitudService', () => {
       solicitudRepo.findOne.mockResolvedValue(conVisita(null, null));
       await expect(service.actualizarVisita('s1', { estado: 'CONFIRMADA' as never }, 'u1')).rejects.toThrow('no tiene una visita');
       expect(manager.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('descarte y próximo contacto', () => {
+    const activa = (cambios: object = {}) => ({
+      id: 's1', contactado: false, reservas: [], proximoContacto: '2026-12-03',
+      descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null, ...cambios,
+    });
+
+    it('descartar guarda fecha y motivo, borra el próximo contacto y no toca contactado', async () => {
+      solicitudRepo.findOne.mockResolvedValue(activa());
+      const s = await service.descartar('s1', { motivo: 'PRECIO' as never, detalle: 'no se guarda' });
+      expect(s).toMatchObject({ motivoDescarte: 'PRECIO', motivoDescarteDetalle: null, proximoContacto: null, contactado: false });
+      expect(s.descartadoEn).toBeInstanceOf(Date);
+      expect(solicitudRepo.save).toHaveBeenCalledTimes(1);
+      expect(solicitudRepo.findOne.mock.calls[0][0].relations).toMatchObject({ reservas: true });
+    });
+
+    it('con "Otro" guarda el detalle', async () => {
+      solicitudRepo.findOne.mockResolvedValue(activa());
+      expect(await service.descartar('s1', { motivo: 'OTRO' as never, detalle: 'Se mudó' })).toMatchObject({ motivoDescarte: 'OTRO', motivoDescarteDetalle: 'Se mudó' });
+    });
+
+    it('409 con una reserva activa o una venta; una anulada no impide descartar', async () => {
+      for (const estado of ['RESERVADA', 'VENDIDA']) {
+        solicitudRepo.findOne.mockResolvedValue(activa({ reservas: [{ estado: 'ANULADA' }, { estado }] }));
+        await expect(service.descartar('s1', { motivo: 'PRECIO' as never })).rejects.toThrow(new ConflictException('Anula la reserva antes de descartar'));
+      }
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+      solicitudRepo.findOne.mockResolvedValue(activa({ reservas: [{ estado: 'ANULADA' }] }));
+      await service.descartar('s1', { motivo: 'PRECIO' as never });
+      expect(solicitudRepo.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('409 si ya está descartada y 404 si no existe', async () => {
+      solicitudRepo.findOne.mockResolvedValue(activa({ descartadoEn: new Date(), motivoDescarte: 'PRECIO' }));
+      await expect(service.descartar('s1', { motivo: 'CREDITO' as never })).rejects.toThrow(new ConflictException('La solicitud ya está descartada'));
+      solicitudRepo.findOne.mockResolvedValue(null);
+      await expect(service.descartar('s1', { motivo: 'CREDITO' as never })).rejects.toBeInstanceOf(NotFoundException);
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('reactivar limpia las tres columnas del descarte; 404 si no existe', async () => {
+      solicitudRepo.findOne.mockResolvedValue(activa({ descartadoEn: new Date(), motivoDescarte: 'OTRO', motivoDescarteDetalle: 'Se mudó', contactado: true }));
+      expect(await service.reactivar('s1')).toMatchObject({ descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null, contactado: true });
+      solicitudRepo.findOne.mockResolvedValue(null);
+      await expect(service.reactivar('s1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    describe('próximo contacto ("hoy" es el día de Chile)', () => {
+      // 30-nov a las 23:30 en Chile = 1-dic 02:30 UTC.
+      beforeEach(() => jest.useFakeTimers({ now: new Date('2026-11-30T23:30:00-03:00') }));
+      afterEach(() => jest.useRealTimers());
+
+      it.each(['2026-11-30', '2027-05-29'])('guarda %s (hoy en Chile o a 180 días)', async (fecha) => {
+        solicitudRepo.findOne.mockResolvedValue(activa({ proximoContacto: null }));
+        expect((await service.agendarContacto('s1', fecha)).proximoContacto).toBe(fecha);
+      });
+
+      it.each([['ayer', '2026-11-29'], ['a 181 días', '2027-05-30']])('400 si es %s', async (_caso, fecha) => {
+        solicitudRepo.findOne.mockResolvedValue(activa());
+        await expect(service.agendarContacto('s1', fecha)).rejects.toBeInstanceOf(BadRequestException);
+        expect(solicitudRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('null lo quita', async () => {
+        solicitudRepo.findOne.mockResolvedValue(activa());
+        expect((await service.agendarContacto('s1', null)).proximoContacto).toBeNull();
+      });
+
+      it('409 en una descartada (aunque sea para quitarla) y 404 si no existe', async () => {
+        solicitudRepo.findOne.mockResolvedValue(activa({ descartadoEn: new Date(), motivoDescarte: 'PRECIO' }));
+        await expect(service.agendarContacto('s1', '2026-12-03')).rejects.toBeInstanceOf(ConflictException);
+        await expect(service.agendarContacto('s1', null)).rejects.toBeInstanceOf(ConflictException);
+        solicitudRepo.findOne.mockResolvedValue(null);
+        await expect(service.agendarContacto('s1', '2026-12-03')).rejects.toBeInstanceOf(NotFoundException);
+      });
+    });
+
+    it('la ficha trae la etapa calculada con sus cotizaciones', async () => {
+      solicitudRepo.findOne.mockResolvedValue(activa({ contactado: true }));
+      cotizacionRepo.find.mockResolvedValue([{ id: 'c1' }]);
+      expect((await service.obtenerSolicitud('s1')).etapa).toBe('COTIZADO');
     });
   });
 
