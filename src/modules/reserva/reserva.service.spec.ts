@@ -41,6 +41,13 @@ describe('ReservaService', () => {
       expect(manager.update).toHaveBeenCalledWith(ModeloCasa, 'm1', { unidadesReservadas: 1, estado: 'DISPONIBLE' });
     });
 
+    it('una solicitud de un local -> 400 sin bloquear ningún modelo ni guardar', async () => {
+      manager.findOne.mockResolvedValueOnce({ id: ID_SOLICITUD, modeloCasa: null, local: { id: 'l1' } });
+      await expect(service.crear(dto)).rejects.toThrow(new BadRequestException('Los locales no se reservan; márcalo arrendado en Locales'));
+      expect(manager.findOne).toHaveBeenCalledTimes(1);
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
     it('el último cupo deja el modelo RESERVADO', async () => {
       conModelo(3, 2, 0);
       await service.crear(dto);

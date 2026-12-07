@@ -8,10 +8,11 @@ import { SolicitudController } from "./solicitud.controller";
 import { SolicitudService } from "./solicitud.service";
 import { NotaSolicitud } from "./entities/notaSolicitud.entity";
 import { Cotizacion } from "./entities/cotizacion.entity";
+import { Local } from "../proyecto/entities/local.entity";
 
 @Module({
     // CorreoService viene de AuthModule (una sola instancia, un solo tope diario).
-    imports:[TypeOrmModule.forFeature([Solicitud, ModeloCasa, Reserva, NotaSolicitud, Cotizacion]), AuthModule],
+    imports:[TypeOrmModule.forFeature([Solicitud, ModeloCasa, Reserva, NotaSolicitud, Cotizacion, Local]), AuthModule],
     controllers:[SolicitudController],
     providers:[SolicitudService],
 })

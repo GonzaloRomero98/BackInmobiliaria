@@ -23,6 +23,8 @@ import { dentroDeHorario } from "../proyecto/horarioSala";
 import { TipoOperacion } from "../modeloCasa/modelo-casa.enum";
 import { calcularEtapa, SIN_CONTACTAR, tieneReservaActiva } from "./etapa";
 import { DescartarSolicitudDto } from "./dto/descartarSolicitud.dto";
+import { Local } from "../proyecto/entities/local.entity";
+import { EstadoLocal } from "../proyecto/proyecto.enum";
 
 const fechaHoraChile = (fecha: Date) => fecha.toLocaleString('es-CL', {
     timeZone:'America/Santiago', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
@@ -41,6 +43,7 @@ export const RETENCION_DIAS_MINIMOS = 30;
 // Ley 19.628: los datos necesarios para cumplir un contrato se conservan.
 const MSJ_RESERVA_ACTIVA = 'La solicitud tiene una reserva activa o una venta; sus datos se conservan para ejecutar el contrato. Si la reserva se anula, se podrá eliminar.';
 const VISITA_DIAS_MAXIMOS = 60;
+const MSJ_VISITA_LOCAL = 'Las visitas a locales se coordinan por teléfono';
 const CAMPOS_CONTACTO = ['nombre', 'apellido', 'correo', 'celular'] as const;
 const LISTA = new Intl.ListFormat('es', {type:'conjunction'});
 
@@ -67,7 +70,9 @@ export class SolicitudService{
         private readonly notaRepository : Repository<NotaSolicitud>,
         @InjectRepository(Cotizacion)
         private readonly cotizacionRepository : Repository<Cotizacion>,
-        private readonly correoService: CorreoService
+        private readonly correoService: CorreoService,
+        @InjectRepository(Local)
+        private readonly localRepository : Repository<Local>,
     ){}
 
     crearSolicitud(crearSolicitudDto:CrearSolicitudDto):Promise<Solicitud>{
@@ -81,12 +86,19 @@ export class SolicitudService{
 
     private async guardarNueva(crearSolicitudDto:Omit<CrearSolicitudDto, 'aceptaPrivacidad'>, origen:OrigenSolicitud):Promise<Solicitud>{
         const desdePanel = origen !== OrigenSolicitud.WEB;
-        const modeloCasa = await this.modeloCasaRepostory.findOne({where:{id:crearSolicitudDto.id_modelo_casa, activo:true, proyecto:{activo:true}}});
+        const {id_modelo_casa, id_local} = crearSolicitudDto;
+        if((id_modelo_casa == null) === (id_local == null)){
+            throw new BadRequestException('Indica un modelo o un local, solo uno de los dos');
+        }
+        const local = id_local ? await this.localConsultable(id_local, !!crearSolicitudDto.visitaPreferida) : null;
+        const modeloCasa = id_modelo_casa
+            ? await this.modeloCasaRepostory.findOne({where:{id:id_modelo_casa, activo:true, proyecto:{activo:true}}})
+            : null;
 
-        if(!modeloCasa){
+        if(id_modelo_casa && !modeloCasa){
             throw new NotFoundException('El modelo de la casa ingresado no existe');
         }
-        const visitaPreferida = this.validarVisita(crearSolicitudDto.visitaPreferida, modeloCasa, desdePanel);
+        const visitaPreferida = modeloCasa ? this.validarVisita(crearSolicitudDto.visitaPreferida, modeloCasa, desdePanel) : null;
 
         const solicitud = new Solicitud();
             solicitud.nombre = crearSolicitudDto.nombre;
@@ -96,6 +108,7 @@ export class SolicitudService{
             solicitud.mensaje = crearSolicitudDto.mensaje ?? null;
             solicitud.consentimientoEn = new Date();
             solicitud.modeloCasa = modeloCasa;
+            solicitud.local = local;
             solicitud.visitaPreferida = visitaPreferida;
             solicitud.visitaEstado = visitaPreferida ? (desdePanel ? EstadoVisita.CONFIRMADA : EstadoVisita.POR_CONFIRMAR) : null;
             solicitud.origen = origen;
@@ -106,9 +119,26 @@ export class SolicitudService{
         return guardada;
     }
 
+    // Solo un local disponible de un strip center publicado, y sin visita.
+    private async localConsultable(id:string, conVisita:boolean):Promise<Local>{
+        if(conVisita){
+            throw new BadRequestException(MSJ_VISITA_LOCAL);
+        }
+        const local = await this.localRepository.findOne({where:{id, proyecto:{activo:true, esStripCenter:true}}, relations:{proyecto:true}});
+        if(!local){
+            throw new NotFoundException('El local no existe o no está publicado');
+        }
+        if(local.estado === EstadoLocal.ARRENDADO){
+            throw new ConflictException('Ese local ya está arrendado');
+        }
+        return local;
+    }
+
     // Se envía sin esperar la respuesta de Gmail para no demorar la petición.
     private avisarVisita(solicitud:Solicitud, confirmada:boolean, recordatorio = false):void{
-        const proyecto = solicitud.modeloCasa.proyecto;
+        // Un local nunca tiene visita (localConsultable y actualizarVisita la rechazan).
+        const modelo = solicitud.modeloCasa!;
+        const proyecto = modelo.proyecto;
         const fecha = fechaParaCliente(solicitud.visitaPreferida!);
         const destino = proyecto.salaLatitud !== null && proyecto.salaLongitud !== null
             ? `${proyecto.salaLatitud},${proyecto.salaLongitud}` : proyecto.salaDireccion ?? '';
@@ -117,10 +147,10 @@ export class SolicitudService{
             nombre ? `Hola ${nombre}:` : 'Hola:',
             '',
             recordatorio
-                ? `Te recordamos que mañana tienes tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${solicitud.modeloCasa.nombreModelo}): ${fecha}.`
+                ? `Te recordamos que mañana tienes tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}): ${fecha}.`
                 : confirmada
-                ? `Tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${solicitud.modeloCasa.nombreModelo}) está confirmada para el ${fecha}.`
-                : `Recibimos tu solicitud de visita a la sala de ventas de ${proyecto.nombre} (modelo ${solicitud.modeloCasa.nombreModelo}) para el ${fecha}. Te contactaremos dentro de 48 horas para confirmarla.`,
+                ? `Tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}) está confirmada para el ${fecha}.`
+                : `Recibimos tu solicitud de visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}) para el ${fecha}. Te contactaremos dentro de 48 horas para confirmarla.`,
             '',
             `Dirección: ${proyecto.salaDireccion}`,
             proyecto.salaHorario ? `Horario: ${proyecto.salaHorario}` : null,
@@ -173,7 +203,7 @@ export class SolicitudService{
     }
 
     mostrarSolicitudes(): Promise<Solicitud[]>{
-        return this.solicitudRepository.find({relations:{modeloCasa:true, reservas:true},order:{creadoEn:'DESC'}})
+        return this.solicitudRepository.find({relations:{modeloCasa:true, local:{proyecto:true}, reservas:true},order:{creadoEn:'DESC'}})
     }
 
     async listarSolicitudes({pagina, limite, filtro, buscar}:ListarSolicitudesDto){
@@ -196,7 +226,7 @@ export class SolicitudService{
         };
         const [[solicitudes, total], pendientes] = await Promise.all([
             this.solicitudRepository.findAndCount({
-                where, relations:{modeloCasa:true, reservas:true},
+                where, relations:{modeloCasa:true, local:{proyecto:true}, reservas:true},
                 // id desempata las solicitudes del mismo instante; sin él una fila podría repetirse entre páginas.
                 order:{creadoEn:'DESC', id:'ASC'},
                 skip:(pagina - 1) * limite, take:limite,
@@ -212,7 +242,7 @@ export class SolicitudService{
 
     async obtenerSolicitud(id:string){
         // Las relaciones eager no se cargan dentro de una relación pedida a mano, por eso se pide la ciudad.
-        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:{proyecto:{ciudad:{region:true}}}, reservas:true}});
+        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:{proyecto:{ciudad:{region:true}}}, local:{proyecto:{ciudad:{region:true}}}, reservas:true}});
         if(!solicitud){
             throw new NotFoundException('Solicitud no encontrada');
         }
@@ -296,6 +326,9 @@ export class SolicitudService{
         if(!solicitud){
             throw new NotFoundException('Solicitud no encontrada');
         }
+        if(!solicitud.modeloCasa){
+            throw new BadRequestException(MSJ_VISITA_LOCAL);
+        }
         let nota: string | null = null;
         const estadoAnterior = solicitud.visitaEstado;
         if(fecha){
@@ -340,6 +373,9 @@ export class SolicitudService{
             throw new NotFoundException('Solicitud no encontrada');
         }
         const modelo = solicitud.modeloCasa;
+        if(!modelo){
+            throw new BadRequestException('Los locales no se cotizan');
+        }
         // El crédito (pie, tasa, plazo) solo aplica a la venta; en arriendo se guarda null aunque vengan.
         const esVenta = modelo.tipoOperacion === TipoOperacion.VENTA;
         if(esVenta && (dto.pie == null || dto.tasa == null || dto.plazo == null)){
@@ -361,7 +397,8 @@ export class SolicitudService{
             ['Fecha', 'Nombre', 'Apellido', 'Correo', 'Celular', 'Proyecto', 'Modelo', 'Mensaje', 'Etapa', 'Motivo de descarte', 'Próximo contacto', 'Visita preferida', 'Estado visita', 'Origen'],
             ...solicitudes.map((s) => [
                 s.creadoEn.toISOString(), s.nombre, s.apellido, s.correo, s.celular,
-                s.modeloCasa?.proyecto?.nombre ?? '', s.modeloCasa?.nombreModelo ?? '', s.mensaje ?? '',
+                s.modeloCasa?.proyecto?.nombre ?? s.local?.proyecto?.nombre ?? '',
+                s.modeloCasa?.nombreModelo ?? (s.local ? `Local ${s.local.numero}` : ''), s.mensaje ?? '',
                 ETIQUETA_ETAPA[calcularEtapa(s, cotizadas.has(s.id))],
                 s.motivoDescarte ? [ETIQUETA_MOTIVO_DESCARTE[s.motivoDescarte], s.motivoDescarteDetalle].filter(Boolean).join(': ') : '',
                 s.proximoContacto ?? '',

@@ -23,6 +23,7 @@ import { EntornoService } from '../src/modules/proyecto/entorno.service';
 import { DireccionService } from '../src/modules/ubicacion/direccion.service';
 import { EventoModelo } from '../src/modules/metricas/entities/eventoModelo.entity';
 import { SesionCerrada } from '../src/modules/auth/entities/sesionCerrada.entity';
+import { Local } from '../src/modules/proyecto/entities/local.entity';
 
 // Variables propias del test, para no depender del .env ni de la BD real.
 Object.assign(process.env, {
@@ -72,7 +73,7 @@ function repo(entity: unknown): MockRepo {
       update: jest.fn(),
       createQueryBuilder: jest.fn(() => queryBuilder),
     });
-    Object.assign(repos.get(entity)!, { manager: { transaction: (cb: (m: unknown) => unknown) => cb(gestorSimulado), find: gestorSimulado.find } });
+    Object.assign(repos.get(entity)!, { manager: { transaction: (cb: (m: unknown) => unknown) => cb(gestorSimulado), find: gestorSimulado.find, exists: gestorSimulado.exists } });
   }
   return repos.get(entity)!;
 }
@@ -80,6 +81,7 @@ function repo(entity: unknown): MockRepo {
 const gestorSimulado = {
   findOne: (entidad: unknown, opciones: unknown) => repo(entidad).findOne(opciones),
   find: (entidad: unknown, opciones: unknown) => repo(entidad).find(opciones),
+  exists: (entidad: unknown, opciones: unknown) => repo(entidad).exists(opciones),
   delete: (entidad: unknown, criterio: unknown) => repo(entidad).delete(criterio),
   create: (entidad: unknown, datos: unknown) => repo(entidad).create(datos),
   createQueryBuilder: () => queryBuilder,
@@ -157,6 +159,7 @@ describe('API (e2e, BD simulada)', () => {
       r.findBy.mockReset().mockResolvedValue([]);
       r.findAndCount.mockReset().mockResolvedValue([[], 0]);
       r.count.mockReset().mockResolvedValue(0);
+      r.exists.mockReset();
       r.delete.mockReset().mockResolvedValue({ affected: 1 });
       r.save.mockClear();
     }
@@ -246,6 +249,8 @@ describe('API (e2e, BD simulada)', () => {
       ['post', '/api/proyectos'], ['get', '/api/proyectos/admin'], ['patch', `/api/proyectos/${UUID}`], ['delete', `/api/proyectos/${UUID}`],
       ['delete', `/api/proyectos/${UUID}/definitivo`], ['patch', `/api/proyectos/${UUID}/publicar`], ['post', `/api/proyectos/${UUID}/entorno`],
       ['put', `/api/proyectos/${UUID}/normativa`],
+      ['post', `/api/proyectos/${UUID}/locales`], ['get', '/api/locales'], ['patch', `/api/locales/${UUID}`], ['delete', `/api/locales/${UUID}`],
+      ['patch', `/api/locales/${UUID}/estado`],
       ['post', '/api/reservas'], ['patch', `/api/reservas/${UUID}/estado`],
       ['post', '/api/solicitudes/panel'], ['get', '/api/solicitudes'], ['get', '/api/solicitudes/exportar'], ['get', '/api/solicitudes/resumen'],
       ['get', `/api/solicitudes/${UUID}`], ['patch', `/api/solicitudes/${UUID}/contactado`], ['post', `/api/solicitudes/${UUID}/notas`],
@@ -741,6 +746,95 @@ describe('API (e2e, BD simulada)', () => {
       http().put(`/api/proyectos/${UUID}/normativa`).set(auth(secretarioToken)).send(normativa).expect(403));
   });
 
+  describe('strip centers y locales', () => {
+    const local = { numero: '2A', superficie: 45.5, renta: 18, moneda: 'UF' };
+    const RUTAS_ADMIN: ['post' | 'patch' | 'delete', string][] = [
+      ['post', `/api/proyectos/${UUID}/locales`], ['patch', `/api/locales/${UUID}`], ['delete', `/api/locales/${UUID}`],
+    ];
+
+    it.each([...RUTAS_ADMIN, ['get', '/api/locales'] as const])('%s %s sin sesión -> 401', (metodo, ruta) =>
+      http()[metodo](ruta).send({}).expect(401));
+
+    it.each(RUTAS_ADMIN)('%s %s con SECRETARIO -> 403', (metodo, ruta) =>
+      http()[metodo](ruta).set(auth(secretarioToken)).send(local).expect(403));
+
+    it('GET /locales: SECRETARIO y ADMIN -> 200; id_proyecto que no es UUID -> 400', async () => {
+      repo(Local).find.mockResolvedValue([{ id: 'l1', numero: '1', proyecto: { id: UUID, nombre: 'Strip', activo: false } }]);
+      const res = await http().get(`/api/locales?id_proyecto=${UUID}`).set(auth(secretarioToken)).expect(200);
+      expect(res.body).toEqual([expect.objectContaining({ numero: '1', proyecto: expect.objectContaining({ activo: false }) })]);
+      await http().get('/api/locales').set(auth(adminToken)).expect(200);
+      await http().get('/api/locales?id_proyecto=x').set(auth(adminToken)).expect(400);
+    });
+
+    it('GET público de un proyecto de viviendas o despublicado -> 404; de un strip center -> 200 sin el proyecto', async () => {
+      repo(Proyecto).exists.mockResolvedValue(false);
+      await http().get(`/api/proyectos/${UUID}/locales`).expect(404);
+
+      repo(Proyecto).exists.mockResolvedValue(true);
+      repo(Local).find.mockResolvedValue([{ id: 'l2', numero: '10' }, { id: 'l1', numero: '9' }]);
+      const res = await http().get(`/api/proyectos/${UUID}/locales`).expect(200);
+      expect(res.body.map((l: { numero: string }) => l.numero)).toEqual(['9', '10']);
+      expect(repo(Local).find.mock.calls[0][0].relations).toBeUndefined();
+    });
+
+    it('POST local con ADMIN -> 201; moneda, superficie, renta o número inválidos -> 400', async () => {
+      repo(Proyecto).findOne.mockResolvedValue({ id: UUID, esStripCenter: true });
+      await http().post(`/api/proyectos/${UUID}/locales`).set(auth(adminToken)).send(local).expect(201);
+      for (const malo of [{ moneda: 'USD' }, { superficie: 0 }, { renta: -1 }, { numero: '' }, { numero: '12345678901' }]) {
+        await http().post(`/api/proyectos/${UUID}/locales`).set(auth(adminToken)).send({ ...local, ...malo }).expect(400);
+      }
+    });
+
+    it('PATCH y DELETE de un local con ADMIN -> 200; con solicitudes -> 409', async () => {
+      repo(Local).findOne.mockResolvedValueOnce({ id: UUID, numero: '1', proyecto: { id: UUID } });
+      await http().patch(`/api/locales/${UUID}`).set(auth(adminToken)).send({ renta: 20 }).expect(200);
+      await http().delete(`/api/locales/${UUID}`).set(auth(adminToken)).expect(200);
+      repo(Solicitud).exists.mockResolvedValueOnce(true);
+      await http().delete(`/api/locales/${UUID}`).set(auth(adminToken)).expect(409);
+    });
+
+    describe('PATCH /locales/:id/estado', () => {
+      const ruta = `/api/locales/${UUID}/estado`;
+      const conLocal = () => {
+        repo(Local).findOne.mockResolvedValue({ id: UUID, numero: '3', estado: 'DISPONIBLE', proyecto: { id: UUID, nombre: 'Strip Norte' } });
+        repo(Local).update.mockResolvedValue({ affected: 1 });
+      };
+
+      it('sin sesión -> 401', () => http().patch(ruta).send({ estado: 'ARRENDADO' }).expect(401));
+
+      it.each([['SECRETARIO', () => secretarioToken], ['ADMIN', () => adminToken]])('%s -> 200 y queda auditado con el local y su strip center', async (_rol, token) => {
+        conLocal();
+        const res = await http().patch(ruta).set(auth(token())).send({ estado: 'ARRENDADO' }).expect(200);
+        expect(res.body).toMatchObject({ numero: '3', estado: 'ARRENDADO' });
+        await esperarAuditoria();
+        expect(repo(Auditoria).save).toHaveBeenCalledWith(expect.objectContaining({
+          ruta, exito: true, detalle: { nombre: '3 · Strip Norte', estado: 'ARRENDADO' },
+        }));
+      });
+
+      it('estado repetido -> 409; estado inválido o ausente -> 400; local inexistente -> 404', async () => {
+        conLocal();
+        repo(Local).update.mockResolvedValue({ affected: 0 });
+        await http().patch(ruta).set(auth(secretarioToken)).send({ estado: 'ARRENDADO' }).expect(409);
+        for (const body of [{ estado: 'VENDIDO' }, {}]) await http().patch(ruta).set(auth(secretarioToken)).send(body).expect(400);
+        repo(Local).findOne.mockResolvedValue(null);
+        await http().patch(ruta).set(auth(secretarioToken)).send({ estado: 'DISPONIBLE' }).expect(404);
+        await http().patch(`/api/locales/x/estado`).set(auth(secretarioToken)).send({ estado: 'DISPONIBLE' }).expect(400);
+      });
+    });
+
+    it('crear proyecto como strip center; PATCH no puede cambiar esStripCenter', async () => {
+      repo(Ciudad).findOne.mockResolvedValue({ id: 1 });
+      const creado = await http().post('/api/proyectos').set(auth(adminToken))
+        .send({ nombre: 'Strip', id_ciudad: 1, imagenPortada: PORTADA, esStripCenter: true }).expect(201);
+      expect(creado.body).toMatchObject({ esStripCenter: true, planoUrl: null });
+
+      repo(Proyecto).findOne.mockResolvedValue({ id: UUID, esStripCenter: false, ciudad: { id: 1 } });
+      const res = await http().patch(`/api/proyectos/${UUID}`).set(auth(adminToken)).send({ esStripCenter: true, nombre: 'X' }).expect(200);
+      expect(res.body.esStripCenter).toBe(false);
+    });
+  });
+
   describe('modelos de casa (ADMIN)', () => {
     const body = {
       id_proyecto: UUID,
@@ -1222,6 +1316,47 @@ describe('API (e2e, BD simulada)', () => {
         expect(res.body.celular).toBe('+56912345678');
       });
 
+    describe('consulta por un local', () => {
+      const { id_modelo_casa: _, ...sinModelo } = body;
+      const conLocal = { ...sinModelo, id_local: UUID };
+      const local = (estado: string) => ({ id: UUID, numero: '3', estado, proyecto: { id: UUID, nombre: 'Strip Norte' } });
+
+      it('local disponible -> 201 con el local y sin modelo', async () => {
+        repo(Local).findOne.mockResolvedValue(local('DISPONIBLE'));
+        const res = await http().post('/api/solicitudes').send(conLocal).expect(201);
+        expect(res.body).toMatchObject({ local: { numero: '3' }, modeloCasa: null, origen: 'WEB', contactado: false });
+        expect(repo(Local).findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: UUID, proyecto: { activo: true, esStripCenter: true } } }));
+      });
+
+      it('arrendado -> 409; inexistente o despublicado -> 404', async () => {
+        repo(Local).findOne.mockResolvedValue(local('ARRENDADO'));
+        const res = await http().post('/api/solicitudes').send(conLocal).expect(409);
+        expect(res.body.message).toBe('Ese local ya está arrendado');
+        repo(Local).findOne.mockResolvedValue(null);
+        await http().post('/api/solicitudes').send(conLocal).expect(404);
+      });
+
+      it.each([
+        ['con modelo y local', { ...body, id_local: UUID }],
+        ['sin modelo ni local', sinModelo],
+        ['con id_local que no es UUID', { ...sinModelo, id_local: 'x' }],
+        ['con visita', { ...conLocal, visitaPreferida: new Date(Date.now() + 2 * 86_400_000).toISOString() }],
+      ])('%s -> 400 sin guardar', async (_caso, datos) => {
+        repo(Local).findOne.mockResolvedValue(local('DISPONIBLE'));
+        repo(ModeloCasa).findOne.mockResolvedValue({ id: UUID });
+        await http().post('/api/solicitudes').send(datos).expect(400);
+        expect(repo(Solicitud).save).not.toHaveBeenCalled();
+      });
+
+      it('desde el panel: SECRETARIO registra una consulta telefónica por un local', async () => {
+        repo(Local).findOne.mockResolvedValue(local('DISPONIBLE'));
+        const { aceptaPrivacidad: _a, ...datos } = conLocal;
+        const res = await http().post('/api/solicitudes/panel').set(auth(secretarioToken))
+          .send({ ...datos, origen: 'TELEFONO', clienteInformado: true }).expect(201);
+        expect(res.body).toMatchObject({ local: { numero: '3' }, origen: 'TELEFONO', contactado: true });
+      });
+    });
+
     it('POST con modelo inexistente -> 404', () =>
       http().post('/api/solicitudes').send(body).expect(404));
 
@@ -1272,7 +1407,7 @@ describe('API (e2e, BD simulada)', () => {
       repo(Solicitud).findOne.mockResolvedValue({ id: UUID, nombre: 'Ana', modeloCasa: { id: 'm1', nombreModelo: 'Aurora' } });
       const res = await http().get(`/api/solicitudes/${UUID}`).set(auth(secretarioToken)).expect(200);
       expect(res.body.modeloCasa.nombreModelo).toBe('Aurora');
-      expect(repo(Solicitud).findOne).toHaveBeenCalledWith({ where: { id: UUID }, relations: { modeloCasa: { proyecto: { ciudad: { region: true } } }, reservas: true } });
+      expect(repo(Solicitud).findOne).toHaveBeenCalledWith({ where: { id: UUID }, relations: { modeloCasa: { proyecto: { ciudad: { region: true } } }, local: { proyecto: { ciudad: { region: true } } }, reservas: true } });
       await http().get(`/api/solicitudes/${UUID}`).set(auth(adminToken)).expect(200);
 
       await http().get(`/api/solicitudes/${UUID}`).expect(401);

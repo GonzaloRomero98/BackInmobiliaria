@@ -1,9 +1,11 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+import { Check, Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
 import { Ciudad } from "../../ubicacion/entities/ciudad.entity";
 import { decimalANumero } from "../../../database/transformadores";
 import type { Entorno } from "../entorno.service";
 import type { HorariosSala } from "../horarioSala";
 
+// El mismo CHECK que crea la migración StripCenters1794900000000.
+@Check('CK_proyecto_tipo', `NOT ("de_particular" AND "es_strip_center")`)
 @Entity('proyecto')
 export class Proyecto{
     @PrimaryGeneratedColumn('uuid')
@@ -66,6 +68,14 @@ export class Proyecto{
     // Casa en arriendo de un propietario: no se lista como proyecto de la inmobiliaria (se administra en Arriendos).
     @Column({name:'de_particular', default:false})
     deParticular:boolean;
+
+    // Fila de locales comerciales que se arriendan por separado (entidad Local). Se fija al crear y no se edita.
+    @Column({name:'es_strip_center', default:false})
+    esStripCenter:boolean;
+
+    // Imagen del plano con los locales numerados; solo en strip centers.
+    @Column({name:'plano_url', type:'varchar', nullable:true})
+    planoUrl:string | null;
 
     @CreateDateColumn({name:'creado_en'})
     creadoEn:Date;

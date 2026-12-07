@@ -124,6 +124,12 @@ describe('ModeloCasaService', () => {
       await expect(service.crearModeloCasa(dto())).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('400 en un strip center (solo tiene locales), sin guardar', async () => {
+      proyectoRepo.findOne.mockResolvedValue({ id: 'p1', esStripCenter: true });
+      await expect(service.crearModeloCasa(dto())).rejects.toThrow('Un strip center solo tiene locales');
+      expect(modeloRepo.save).not.toHaveBeenCalled();
+    });
+
     it('400 si alguna caracteristica no existe (ignora ids repetidos)', async () => {
       proyectoRepo.findOne.mockResolvedValue({ id: 'p1' });
       caracRepo.findBy.mockResolvedValue([{ id: 1, nombre: 'Piscina' }]);
@@ -354,6 +360,13 @@ describe('ModeloCasaService', () => {
 
       const r = await service.actualizarModeloCasa('m1', { caracteristicasID: [] });
       expect(r.caracteristicas).toEqual([]);
+    });
+
+    it('mover el modelo a un strip center -> 400 sin guardar', async () => {
+      modeloRepo.findOne.mockResolvedValue(existente());
+      proyectoRepo.findOne.mockResolvedValue({ id: 'p2', esStripCenter: true });
+      await expect(service.actualizarModeloCasa('m1', { id_proyecto: 'p2' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(modeloRepo.save).not.toHaveBeenCalled();
     });
   });
 

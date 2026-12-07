@@ -162,7 +162,7 @@ export class MetricasService{
     async seguimiento(ahora = new Date()){
         const [[porContactar, pendientes], nuevasHoy, nuevasSemana, visitas, [reservas, reservasEnCurso], ventasMes, [paraLlamar, totalParaLlamar]] = await Promise.all([
             this.solicitudRepository.findAndCount({
-                where:SIN_CONTACTAR, relations:{modeloCasa:{proyecto:true}}, order:{creadoEn:'ASC'}, take:5,
+                where:SIN_CONTACTAR, relations:{modeloCasa:{proyecto:true}, local:{proyecto:true}}, order:{creadoEn:'ASC'}, take:5,
             }),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(inicioDia(ahora))}}),
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(inicioSemana(ahora))}}),
@@ -174,7 +174,7 @@ export class MetricasService{
             // Las atrasadas primero. "Hoy" es el día de Chile; proximo_contacto es una fecha sin hora.
             this.solicitudRepository.findAndCount({
                 where:{proximoContacto:LessThanOrEqual(claveDia(ahora)), descartadoEn:IsNull()},
-                relations:{modeloCasa:{proyecto:true}}, order:{proximoContacto:'ASC', creadoEn:'ASC'}, take:5,
+                relations:{modeloCasa:{proyecto:true}, local:{proyecto:true}}, order:{proximoContacto:'ASC', creadoEn:'ASC'}, take:5,
             }),
         ]);
         return {
@@ -219,4 +219,7 @@ export class MetricasService{
     }
 }
 
-const modeloYProyecto = (s: Solicitud) => ({modelo:s.modeloCasa?.nombreModelo ?? null, proyecto:s.modeloCasa?.proyecto?.nombre ?? null});
+// Una consulta por un local se muestra como "Local N" del strip center; `local` (el número) avisa al panel que no se cotiza.
+const modeloYProyecto = (s: Solicitud) => s.local
+    ? {modelo:`Local ${s.local.numero}`, proyecto:s.local.proyecto?.nombre ?? null, local:s.local.numero}
+    : {modelo:s.modeloCasa?.nombreModelo ?? null, proyecto:s.modeloCasa?.proyecto?.nombre ?? null};

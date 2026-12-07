@@ -84,4 +84,14 @@ export class CrearProyectoDto{
     @IsOptional()
     @IsBoolean()
     confirmarCercania?:boolean;
+
+    @IsOptional()
+    @IsBoolean()
+    esStripCenter?:boolean;
+
+    // Plano de locales, solo en strip centers.
+    @IsOptional()
+    @IsString()
+    @UrlHttps()
+    planoUrl?:string | null;
 }

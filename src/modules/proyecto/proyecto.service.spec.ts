@@ -10,6 +10,8 @@ import { NormativaDto } from './dto/normativa.dto';
 import { EntornoService } from './entorno.service';
 import { ConfigService } from '@nestjs/config';
 import { S3Service } from '../s3/s3.service';
+import { Local } from './entities/local.entity';
+import { Solicitud } from '../solicitud/entities/solicitud.entity';
 
 // S3Service real con un bucket de prueba: la portada nueva tiene que estar en la carpeta "proyectos" de ese bucket.
 const s3 = new S3Service(new ConfigService({ AWS_S3_BUCKET: 'bucket-test', AWS_REGION: 'us-east-1' }));
@@ -70,6 +72,42 @@ describe('ProyectoService', () => {
     ciudadRepo.findOne.mockResolvedValue({ id: 3 });
     const p = await service.crearProyecto({ nombre: 'P', id_ciudad: 3, imagenPortada: PORTADA });
     expect(p).toMatchObject({ descripcion: '', direccion: null, latitud: null, longitud: null, etapa: null, fechaEntrega: null });
+  });
+
+  describe('strip centers', () => {
+    const PLANO = 'https://bucket-test.s3.us-east-1.amazonaws.com/proyectos/1c8d3d75-8b9f-4a1a-8b54-3a2e7a2fac21.png';
+    beforeEach(() => ciudadRepo.findOne.mockResolvedValue({ id: 3 }));
+
+    it('crea un strip center con plano; un proyecto normal queda sin plano y no es strip center', async () => {
+      await expect(service.crearProyecto({ nombre: 'S', id_ciudad: 3, imagenPortada: PORTADA, esStripCenter: true, planoUrl: PLANO }))
+        .resolves.toMatchObject({ esStripCenter: true, planoUrl: PLANO, etapa: null, salaDireccion: null });
+      await expect(service.crearProyecto({ nombre: 'P', id_ciudad: 3, imagenPortada: PORTADA }))
+        .resolves.toMatchObject({ esStripCenter: false, planoUrl: null });
+    });
+
+    it('strip center con etapa, entrega o sala -> 400; proyecto de viviendas con plano -> 400; sin guardar', async () => {
+      for (const extra of [{ etapa: EtapaProyecto.EN_VERDE }, { fechaEntrega: '2027-01-01' }, { salaDireccion: 'Sala' }, { salaLatitud: -35 }]) {
+        await expect(service.crearProyecto({ nombre: 'S', id_ciudad: 3, imagenPortada: PORTADA, esStripCenter: true, ...extra }))
+          .rejects.toBeInstanceOf(BadRequestException);
+      }
+      await expect(service.crearProyecto({ nombre: 'P', id_ciudad: 3, imagenPortada: PORTADA, planoUrl: PLANO }))
+        .rejects.toBeInstanceOf(BadRequestException);
+      expect(proyectoRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('plano fuera de la carpeta "proyectos" -> 400', async () => {
+      await expect(service.crearProyecto({ nombre: 'S', id_ciudad: 3, imagenPortada: PORTADA, esStripCenter: true, planoUrl: 'https://evil.cl/p.png' }))
+        .rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('editar: el strip center cambia su plano y acepta etapa en null; no acepta sala', async () => {
+      const strip = { id: 'p1', nombre: 'S', latitud: null, longitud: null, esStripCenter: true, planoUrl: null };
+      proyectoRepo.findOne.mockResolvedValue(strip);
+      await expect(service.actualizarProyecto('p1', { planoUrl: PLANO, etapa: null, fechaEntrega: null })).resolves.toMatchObject({ planoUrl: PLANO });
+      await expect(service.actualizarProyecto('p1', { salaTelefono: '+56912345678' })).rejects.toBeInstanceOf(BadRequestException);
+      proyectoRepo.findOne.mockResolvedValue({ ...strip, esStripCenter: false });
+      await expect(service.actualizarProyecto('p1', { planoUrl: PLANO })).rejects.toBeInstanceOf(BadRequestException);
+    });
   });
 
   it('404 si la ciudad no existe', async () => {
@@ -332,6 +370,22 @@ describe('ProyectoService', () => {
     it('404 si no existe', async () => {
       manager.findOne.mockResolvedValue(null);
       await expect(service.eliminarProyecto('p1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    // Los locales se borran en cascada, pero una solicitud que apunta a uno lo impide (FK NO ACTION): sin esto saldría un 500.
+    it('strip center: 409 nombrando los locales con solicitudes, sin borrar; sin consultas borra', async () => {
+      manager.findOne.mockResolvedValue({ id: 'p1', nombre: 'Strip Norte', esStripCenter: true });
+      manager.find.mockResolvedValue([]);
+      // Primero los modelos (ninguno), después los locales consultados, por la relación Solicitud.local.
+      qb.getRawMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ numero: '1' }, { numero: '2A' }]);
+      await expect(service.eliminarProyecto('p1')).rejects.toThrow('los locales «1», «2A» tienen solicitudes de clientes');
+      expect(manager.delete).not.toHaveBeenCalled();
+      expect(manager.createQueryBuilder).toHaveBeenLastCalledWith(Local, 'l');
+      expect(qb.innerJoin).toHaveBeenLastCalledWith(Solicitud, 's', 's.local = l.id');
+      expect(qb.where).toHaveBeenLastCalledWith('l.proyecto = :id', { id: 'p1' });
+
+      await expect(service.eliminarProyecto('p1')).resolves.toEqual({ nombre: 'Strip Norte' });
+      expect(manager.delete).toHaveBeenCalledWith(Proyecto, { id: 'p1' });
     });
   });
 });

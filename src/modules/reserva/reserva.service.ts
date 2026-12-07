@@ -17,6 +17,9 @@ export class ReservaService{
             if(!solicitud){
                 throw new NotFoundException('Solicitud no encontrada');
             }
+            if(!solicitud.modeloCasa){
+                throw new BadRequestException('Los locales no se reservan; márcalo arrendado en Locales');
+            }
             if(solicitud.descartadoEn){
                 throw new ConflictException('Reactiva la solicitud antes de reservar');
             }
@@ -50,7 +53,8 @@ export class ReservaService{
             }
 
             // El estado se vuelve a leer con el modelo bloqueado, porque otra transacción pudo cerrarla mientras tanto.
-            const modelo = await this.bloquearModelo(manager, reserva.solicitud.modeloCasa.id);
+            // Solo hay reservas de modelos: crear rechaza las solicitudes de locales.
+            const modelo = await this.bloquearModelo(manager, reserva.solicitud.modeloCasa!.id);
             const actual = await manager.findOne(Reserva, {where:{id}, loadEagerRelations:false});
             if(actual?.estado !== EstadoReserva.RESERVADA || estado === EstadoReserva.RESERVADA){
                 throw new BadRequestException('Transición no permitida');

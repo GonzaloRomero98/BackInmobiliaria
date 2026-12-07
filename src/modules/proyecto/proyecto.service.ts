@@ -12,9 +12,22 @@ import { NormativaDto } from "./dto/normativa.dto";
 import { distanciaMetros, Entorno, EntornoService } from "./entorno.service";
 import { S3Service } from "../s3/s3.service";
 import { excesoDeNormativa } from "../modeloCasa/normativa";
+import { Local } from "./entities/local.entity";
 
 // A menos de 50 m casi siempre es un duplicado o un clic equivocado en el mapa.
 export const DISTANCIA_DUPLICADO_M = 50;
+
+const CAMPOS_DE_VIVIENDAS = ['etapa', 'fechaEntrega', 'salaDireccion', 'salaHorario', 'salaHorarios', 'salaTelefono', 'salaLatitud', 'salaLongitud'] as const;
+
+// Un strip center no tiene etapa, entrega ni sala de ventas (null se acepta: es "sin valor"); solo él tiene plano de locales.
+function exigirCamposDelTipo(esStripCenter:boolean, datos:ActualizarProyectoDto){
+    if(esStripCenter && CAMPOS_DE_VIVIENDAS.some((campo) => datos[campo] != null)){
+        throw new BadRequestException('Un strip center no tiene etapa, fecha de entrega ni sala de ventas');
+    }
+    if(!esStripCenter && datos.planoUrl != null){
+        throw new BadRequestException('Solo un strip center tiene plano de locales');
+    }
+}
 
 @Injectable()
 export class ProyectoService{
@@ -33,6 +46,9 @@ export class ProyectoService{
 
     async crearProyecto(crearPoroyectoDto: CrearProyectoDto): Promise<Proyecto>{
         this.s3Service.exigirArchivo(crearPoroyectoDto.imagenPortada, 'proyectos');
+        this.s3Service.exigirArchivo(crearPoroyectoDto.planoUrl, 'proyectos');
+        const esStripCenter = crearPoroyectoDto.esStripCenter ?? false;
+        exigirCamposDelTipo(esStripCenter, crearPoroyectoDto);
         const ciudad = await this.buscarCiudad(crearPoroyectoDto.id_ciudad);
         await this.exigirConfirmacionSiDuplicado(crearPoroyectoDto.latitud, crearPoroyectoDto.longitud, crearPoroyectoDto.confirmarCercania);
         const proyecto = this.proyectoRepository.create({
@@ -50,6 +66,8 @@ export class ProyectoService{
             salaTelefono: crearPoroyectoDto.salaTelefono ?? null,
             salaLatitud: crearPoroyectoDto.salaLatitud ?? null,
             salaLongitud: crearPoroyectoDto.salaLongitud ?? null,
+            esStripCenter,
+            planoUrl: crearPoroyectoDto.planoUrl ?? null,
             ciudad
         });
         const guardado = await this.proyectoRepository.save(proyecto);
@@ -61,6 +79,8 @@ export class ProyectoService{
         const proyecto = await this.obtenerProyectoPorID(id);
         const {id_ciudad, confirmarCercania, ...cambios} = actualizarProyectoDto;
         this.s3Service.exigirArchivo(cambios.imagenPortada, 'proyectos', proyecto.imagenPortada);
+        this.s3Service.exigirArchivo(cambios.planoUrl, 'proyectos', proyecto.planoUrl);
+        exigirCamposDelTipo(proyecto.esStripCenter, cambios);
         if(id_ciudad !== undefined){
             proyecto.ciudad = await this.buscarCiudad(id_ciudad);
         }
@@ -154,7 +174,7 @@ export class ProyectoService{
     // Borrado definitivo con sus modelos, solo si ninguno tiene solicitudes de clientes.
     async eliminarProyecto(id:string): Promise<{nombre:string}>{
         return this.proyectoRepository.manager.transaction(async (manager) => {
-            const proyecto = await manager.findOne(Proyecto, {where:{id}, select:{id:true, nombre:true}, loadEagerRelations:false});
+            const proyecto = await manager.findOne(Proyecto, {where:{id}, select:{id:true, nombre:true, esStripCenter:true}, loadEagerRelations:false});
             if(!proyecto){
                 throw new NotFoundException('El proyecto no fue encontrado');
             }
@@ -168,6 +188,19 @@ export class ProyectoService{
             if(conSolicitudes.length > 0){
                 const varios = conSolicitudes.length > 1;
                 throw new ConflictException(`No se puede eliminar «${proyecto.nombre}»: ${varios ? 'los modelos' : 'el modelo'} ${conSolicitudes.join(', ')} ${varios ? 'tienen' : 'tiene'} solicitudes de clientes. Despublica el proyecto para sacarlo del catálogo.`);
+            }
+            // Los locales se borran en cascada con el proyecto, salvo que una solicitud los apunte (FK NO ACTION: sería un 500).
+            if(proyecto.esStripCenter){
+                const consultados = (await manager.createQueryBuilder(Local, 'l')
+                    .innerJoin(Solicitud, 's', 's.local = l.id')
+                    .select('DISTINCT l.numero', 'numero')
+                    .where('l.proyecto = :id', {id})
+                    .orderBy('numero')
+                    .getRawMany<{numero:string}>()).map(({numero}) => `«${numero}»`);
+                if(consultados.length > 0){
+                    const varios = consultados.length > 1;
+                    throw new ConflictException(`No se puede eliminar «${proyecto.nombre}»: ${varios ? 'los locales' : 'el local'} ${consultados.join(', ')} ${varios ? 'tienen' : 'tiene'} solicitudes de clientes. Despublícalo para sacarlo del catálogo.`);
+                }
             }
             const modelos = await manager.find(ModeloCasa, {where:{proyecto:{id}}, select:{id:true}, loadEagerRelations:false});
             if(modelos.length > 0){

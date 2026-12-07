@@ -202,6 +202,19 @@ describe('MetricasService', () => {
     expect(reservas.count).toHaveBeenCalledWith({ where: { estado: 'VENDIDA', actualizadoEn: expect.objectContaining({ _value: chile('2026-11-01T00:00:00-03:00') }) } });
   });
 
+  it('seguimiento con consultas por un local: "Local N", el strip center y el número; carga el local en ambas listas', async () => {
+    const { service, solicitudes } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
+    const consulta = { id: 'c1', nombre: 'Rita', apellido: 'Mora', celular: '+56944444444', creadoEn: new Date(2026, 10, 3), visitaPreferida: null, proximoContacto: '2026-11-10', modeloCasa: null, local: { numero: '3', proyecto: { nombre: 'Strip Norte' } } };
+    solicitudes.findAndCount.mockResolvedValue([[consulta], 1] as never);
+    const r = await service.seguimiento(AHORA);
+    const esperado = { modelo: 'Local 3', proyecto: 'Strip Norte', local: '3' };
+    expect(r.solicitudes.porContactar[0]).toMatchObject(esperado);
+    expect(r.paraLlamar.solicitudes[0]).toMatchObject(esperado);
+    const relaciones = solicitudes.findAndCount.mock.calls.map(([o]) => o.relations);
+    expect(relaciones[0]).toMatchObject({ modeloCasa: { proyecto: true }, local: { proyecto: true } });
+    expect(relaciones[relaciones.length - 1]).toMatchObject({ local: { proyecto: true } });
+  });
+
   it('para llamar hoy usa el día de Chile: a las 23:30 sigue siendo hoy aunque en UTC ya sea mañana', async () => {
     const { service, solicitudes } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
     await service.seguimiento(chile('2026-11-12T23:30:00-03:00'));

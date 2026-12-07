@@ -1,9 +1,11 @@
-import { Check, Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from "typeorm";
+import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from "typeorm";
 import { ModeloCasa } from "../../modeloCasa/entities/modeloCasa.entity";
+import { Local } from "../../proyecto/entities/local.entity";
 import { Reserva } from "../../reserva/entities/reserva.entity";
 import { EstadoVisita, MotivoDescarte, OrigenSolicitud } from "../solicitud.enum";
 
-// Los mismos CHECK que crea la migración SeguimientoEjecutivo1794800000000.
+// Los mismos CHECK que crean las migraciones SeguimientoEjecutivo1794800000000 y StripCenters1794900000000.
+@Check('CK_solicitud_destino', `num_nonnulls("id_modelo_casa", "id_local") = 1`)
 @Check('CK_solicitud_motivo_descarte', `"motivo_descarte" IS NULL OR "motivo_descarte" IN ('PRECIO','CREDITO','UBICACION','OTRA_OPCION','NO_RESPONDE','OTRO')`)
 @Check('CK_solicitud_descarte', `("descartado_en" IS NULL) = ("motivo_descarte" IS NULL)`)
 @Check('CK_solicitud_motivo_detalle', `COALESCE("motivo_descarte" = 'OTRO', false) = ("motivo_descarte_detalle" IS NOT NULL)`)
@@ -61,9 +63,15 @@ export class Solicitud{
     @CreateDateColumn({name:'creado_en'})
     creadoEn: Date;
 
-    @ManyToOne(()=> ModeloCasa,{nullable:false})
+    // Una solicitud es por un modelo o por un local de strip center, nunca ambos (CK_solicitud_destino).
+    @ManyToOne(()=> ModeloCasa,{nullable:true})
     @JoinColumn({name:'id_modelo_casa'})
-    modeloCasa: ModeloCasa;
+    modeloCasa: ModeloCasa | null;
+
+    @Index('IDX_solicitud_local')
+    @ManyToOne(()=> Local,{nullable:true})
+    @JoinColumn({name:'id_local', foreignKeyConstraintName:'FK_solicitud_local'})
+    local: Local | null;
 
     @OneToMany(()=> Reserva, (reserva) => reserva.solicitud)
     reservas: Reserva[];

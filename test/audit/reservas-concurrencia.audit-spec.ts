@@ -30,6 +30,10 @@ import { SesionCerrada } from '../../src/modules/auth/entities/sesionCerrada.ent
 import { ProyectoService } from '../../src/modules/proyecto/proyecto.service';
 import { RolService } from '../../src/modules/rol/rol.service';
 import { S3Service } from '../../src/modules/s3/s3.service';
+import { Local } from '../../src/modules/proyecto/entities/local.entity';
+import { LocalService } from '../../src/modules/proyecto/local.service';
+import { EstadoLocal } from '../../src/modules/proyecto/proyecto.enum';
+import { Moneda } from '../../src/modules/modeloCasa/modelo-casa.enum';
 
 const env = process.env;
 let ds: DataSource;
@@ -63,7 +67,7 @@ beforeAll(async () => {
     username: env.AUDIT_DB_USER ?? 'postgres', password: env.AUDIT_DB_PASSWORD ?? 'auditoria',
     database: env.AUDIT_DB_NAME ?? 'auditoria',
     entities: [Usuario, Rol, Proyecto, NormativaProyecto, Ciudad, Region, ModeloCasa, GaleriaModeloCasa,
-      Caracteristica, Solicitud, NotaSolicitud, Cotizacion, Reserva, Auditoria, SesionCerrada],
+      Caracteristica, Solicitud, NotaSolicitud, Cotizacion, Reserva, Auditoria, SesionCerrada, Local],
     migrations: migraciones, dropSchema: true, extra: { max: 20 },
   });
   await ds.initialize();
@@ -79,7 +83,7 @@ beforeAll(async () => {
     ds.getRepository(ModeloCasa), ds.getRepository(Usuario), ds);
   solicitudes = new SolicitudService(ds.getRepository(Solicitud), modelos,
     new ConfigService({ SOLICITUD_RETENCION_DIAS: '365' }), auditoria, ds.getRepository(Reserva),
-    ds.getRepository(NotaSolicitud), ds.getRepository(Cotizacion), new CorreoService(new ConfigService({})));
+    ds.getRepository(NotaSolicitud), ds.getRepository(Cotizacion), new CorreoService(new ConfigService({})), ds.getRepository(Local));
 }, 120_000);
 
 afterAll(async () => { await ds?.destroy(); });
@@ -204,6 +208,77 @@ describe('RF-14 Privacidad y retención (PostgreSQL real)', () => {
     expect(quedan).not.toContain(vieja.id);
     expect(quedan).toEqual(expect.arrayContaining([viejaReservada.id, viejaVendida.id, reciente.id]));
     expect(await ds.getRepository(Auditoria).count({ where: { accion: 'RETENCION_SOLICITUDES' } })).toBeGreaterThan(0);
+  });
+});
+
+describe('Strip centers: consultas por un local (PostgreSQL real)', () => {
+  let strip: Proyecto;
+  let locales: LocalService;
+  let proyectosServicio: ProyectoService;
+  const consulta = (local: Local, correo = `loc${++n}@audit.cl`) => solicitudes.crearSolicitud({
+    nombre: 'Rita', apellido: 'Mora', correo, celular: '+56944444444', id_local: local.id, aceptaPrivacidad: true,
+  });
+
+  beforeAll(async () => {
+    const ciudad = (await ds.getRepository(Ciudad).find({ take: 1 }))[0];
+    strip = await ds.getRepository(Proyecto).save({ nombre: 'Strip auditoría', descripcion: 'x', ciudad, esStripCenter: true });
+    locales = new LocalService(ds.getRepository(Local), ds.getRepository(Proyecto));
+    proyectosServicio = new ProyectoService(ds.getRepository(Proyecto), ds.getRepository(Ciudad), ds.getRepository(NormativaProyecto), {} as never, {} as never);
+  });
+  // Las pruebas de migraciones de más abajo revierten StripCenters, que se niega si quedan strip centers o consultas por locales.
+  afterAll(async () => {
+    await ds.query(`DELETE FROM solicitud WHERE id_local IS NOT NULL`);
+    await ds.query(`DELETE FROM proyecto WHERE es_strip_center`);
+  });
+
+  it('la consulta guarda el local sin modelo; el CHECK rechaza una solicitud sin destino o con los dos', async () => {
+    const local = await locales.crear(strip.id, { numero: '1', superficie: 40, renta: 15, moneda: Moneda.UF });
+    const s = await consulta(local);
+    const [fila] = await ds.query(`SELECT id_local, id_modelo_casa FROM solicitud WHERE id = $1`, [s.id]);
+    expect(fila).toEqual({ id_local: local.id, id_modelo_casa: null });
+
+    const modelo = await crearModelo(1);
+    const insertar = (idModelo: string | null, idLocal: string | null) => ds.query(
+      `INSERT INTO solicitud (nombre, apellido, correo, celular, id_modelo_casa, id_local) VALUES ('A', 'B', 'c@d.cl', '+56911111111', $1, $2)`, [idModelo, idLocal]);
+    await expect(insertar(null, null)).rejects.toMatchObject({ constraint: 'CK_solicitud_destino' });
+    await expect(insertar(modelo.id, local.id)).rejects.toMatchObject({ constraint: 'CK_solicitud_destino' });
+  });
+
+  it('arrendado: la consulta da 409; al volver a disponible se acepta', async () => {
+    const local = await locales.crear(strip.id, { numero: '2', superficie: 40, renta: 15, moneda: Moneda.UF });
+    await locales.cambiarEstado(local.id, EstadoLocal.ARRENDADO);
+    await expect(locales.cambiarEstado(local.id, EstadoLocal.ARRENDADO)).rejects.toBeInstanceOf(ConflictException);
+    await expect(consulta(local)).rejects.toBeInstanceOf(ConflictException);
+    await locales.cambiarEstado(local.id, EstadoLocal.DISPONIBLE);
+    await expect(consulta(local)).resolves.toBeDefined();
+  });
+
+  it('un local o un strip center con consultas no se borra (409, no 500); sin consultas sí', async () => {
+    const local = await locales.crear(strip.id, { numero: '3', superficie: 40, renta: 15, moneda: Moneda.UF });
+    await consulta(local);
+    await expect(locales.eliminar(local.id)).rejects.toBeInstanceOf(ConflictException);
+    const error = await proyectosServicio.eliminarProyecto(strip.id).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as Error).message).toContain('«3»');
+    const libre = await locales.crear(strip.id, { numero: '4', superficie: 40, renta: 15, moneda: Moneda.UF });
+    await expect(locales.eliminar(libre.id)).resolves.toBeUndefined();
+  });
+
+  it('supresión por correo de quien consultó un local', async () => {
+    const local = await locales.crear(strip.id, { numero: '5', superficie: 40, renta: 15, moneda: Moneda.UF });
+    await consulta(local, 'Local@Audit.cl');
+    await expect(solicitudes.eliminarPorCorreo('LOCAL@AUDIT.CL')).resolves.toEqual({ eliminadas: 1 });
+    expect(await ds.getRepository(Solicitud).countBy({ local: { id: local.id } })).toBe(0);
+  });
+
+  it('retención: eliminarVencidas borra la consulta vencida de un local y conserva la reciente', async () => {
+    const local = await locales.crear(strip.id, { numero: '6', superficie: 40, renta: 15, moneda: Moneda.UF });
+    const vieja = await consulta(local);
+    const reciente = await consulta(local);
+    await ds.query(`UPDATE solicitud SET creado_en = now() - interval '400 days' WHERE id = $1`, [vieja.id]);
+    await solicitudes.eliminarVencidas();
+    const quedan = (await ds.getRepository(Solicitud).findBy({ local: { id: local.id } })).map((s) => s.id);
+    expect(quedan).toEqual([reciente.id]);
   });
 });
 

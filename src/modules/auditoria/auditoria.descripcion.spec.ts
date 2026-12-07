@@ -35,6 +35,10 @@ describe('describirAccion', () => {
     ['PATCH', `/api/solicitudes/${ID}/descarte`, 'Descartó una solicitud'],
     ['DELETE', `/api/solicitudes/${ID}/descarte`, 'Reactivó una solicitud'],
     ['PATCH', `/api/solicitudes/${ID}/proximo-contacto`, 'Agendó el próximo contacto de una solicitud'],
+    ['POST', `/api/proyectos/${ID}/locales`, 'Agregó un local al proyecto «Los Robles»'],
+    ['POST', `/api/proyectos/${FOTO}/locales`, 'Agregó un local a un proyecto'],
+    ['PATCH', `/api/locales/${FOTO}`, 'Editó un local'],
+    ['DELETE', `/api/locales/${FOTO}`, 'Eliminó un local'],
   ])('%s %s', (metodo, ruta, esperado) => {
     expect(describirAccion(registro(metodo, ruta), nombres)).toBe(esperado);
   });
@@ -42,6 +46,14 @@ describe('describirAccion', () => {
   it('el descarte dice el motivo que dejó el controlador (sin el texto libre)', () => {
     expect(describirAccion(registro('PATCH', `/api/solicitudes/${ID}/descarte`, { detalle: { motivo: 'OTRA_OPCION' } }), nombres))
       .toBe('Descartó una solicitud (Compró o arrendó en otro lado)');
+  });
+
+  it('el cambio de estado de un local nombra el local y su strip center que dejó el controlador', () => {
+    const estado = (detalle: Record<string, unknown> | undefined) => describirAccion(registro('PATCH', `/api/locales/${FOTO}/estado`, { detalle }), nombres);
+    expect(estado({ nombre: '3 · Strip Norte', estado: 'ARRENDADO' })).toBe('Marcó el local «3 · Strip Norte» como arrendado');
+    expect(estado({ nombre: '3 · Strip Norte', estado: 'DISPONIBLE' })).toBe('Marcó el local «3 · Strip Norte» como disponible');
+    // Si falló (409, 404), el controlador no dejó detalle.
+    expect(estado(undefined)).toBe('Cambió el estado de un local');
   });
 
   it('un recurso eliminado se nombra con el nombre guardado en el detalle', () => {

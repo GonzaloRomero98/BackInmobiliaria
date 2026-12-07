@@ -47,10 +47,7 @@ export class ModeloCasaService{
 
     async crearModeloCasa(crearModeloCasaDto:CrearModeloCasaDto):Promise<ModeloCasa>{
         this.exigirArchivos(crearModeloCasaDto);
-        const proyecto = await this.proyectoRepository.findOne({where:{id:crearModeloCasaDto.id_proyecto}});
-        if(!proyecto){
-            throw new NotFoundException('No se encuentra el proyecto');
-        }
+        const proyecto = await this.buscarProyectoDeViviendas(crearModeloCasaDto.id_proyecto);
 
         const modeloCasa = new ModeloCasa();
             modeloCasa.proyecto = proyecto;
@@ -92,11 +89,7 @@ export class ModeloCasaService{
         this.exigirArchivos(cambios, modelo);
 
         if(id_proyecto !== undefined){
-            const proyecto = await this.proyectoRepository.findOne({where:{id:id_proyecto}});
-            if(!proyecto){
-                throw new NotFoundException('No se encuentra el proyecto');
-            }
-            modelo.proyecto = proyecto;
+            modelo.proyecto = await this.buscarProyectoDeViviendas(id_proyecto);
         }
         if(estacionamiento !== undefined) modelo.estacionamientos = estacionamiento;
         if(caracteristicasID !== undefined) modelo.caracteristicas = await this.buscarCaracteristicas(caracteristicasID);
@@ -183,6 +176,17 @@ export class ModeloCasaService{
     async nombreDisponible(nombreModelo:string, excluirId?:string):Promise<{disponible:boolean}>{
         const existente = await this.buscarPorNombre(nombreModelo);
         return {disponible: !existente || existente.id === excluirId};
+    }
+
+    private async buscarProyectoDeViviendas(id:string):Promise<Proyecto>{
+        const proyecto = await this.proyectoRepository.findOne({where:{id}});
+        if(!proyecto){
+            throw new NotFoundException('No se encuentra el proyecto');
+        }
+        if(proyecto.esStripCenter){
+            throw new BadRequestException('Un strip center solo tiene locales: elige un proyecto de viviendas');
+        }
+        return proyecto;
     }
 
     // Sin distinguir mayúsculas, igual que el índice único UQ_modelo_casa_nombre_lower.

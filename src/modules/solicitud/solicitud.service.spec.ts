@@ -9,10 +9,12 @@ import { Reserva } from '../reserva/entities/reserva.entity';
 import { NotaSolicitud } from './entities/notaSolicitud.entity';
 import { Cotizacion } from './entities/cotizacion.entity';
 import { CorreoService, nombreParaSaludo } from '../correo/correo.service';
+import { Local } from '../proyecto/entities/local.entity';
 
 describe('SolicitudService', () => {
   let solicitudRepo: { exists: jest.Mock; findOne: jest.Mock; find: jest.Mock; findAndCount: jest.Mock; count: jest.Mock; save: jest.Mock; delete: jest.Mock };
   let modeloRepo: { findOne: jest.Mock };
+  let localRepo: { findOne: jest.Mock };
   let reservaRepo: { exists: jest.Mock; find: jest.Mock };
   let auditoria: { registrar: jest.Mock };
   let notaRepo: { find: jest.Mock; save: jest.Mock; create: jest.Mock };
@@ -36,6 +38,7 @@ describe('SolicitudService', () => {
       notaRepo as unknown as Repository<NotaSolicitud>,
       cotizacionRepo as unknown as Repository<Cotizacion>,
       correo as unknown as CorreoService,
+      localRepo as unknown as Repository<Local>,
     );
   }
 
@@ -56,6 +59,7 @@ describe('SolicitudService', () => {
     notaRepo = { find: jest.fn(async () => []), save: jest.fn(async (x) => x), create: jest.fn((x) => x) };
     cotizacionRepo = { find: jest.fn(async () => []), save: jest.fn(async (x) => x), create: jest.fn((x) => x) };
     modeloRepo = { findOne: jest.fn() };
+    localRepo = { findOne: jest.fn() };
     reservaRepo = { exists: jest.fn().mockResolvedValue(false), find: jest.fn().mockResolvedValue([]) };
     auditoria = { registrar: jest.fn() };
     correo = { enviar: jest.fn(async () => undefined), enviarDesdeWeb: jest.fn(async () => undefined) };
@@ -135,6 +139,88 @@ describe('SolicitudService', () => {
     await expect(service.crearSolicitud(dto)).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  describe('consultas por un local de strip center', () => {
+    const { id_modelo_casa: _, ...sinModelo } = dto;
+    const conLocal = { ...sinModelo, id_local: '22222222-2222-4222-8222-222222222222' };
+    const local = (estado = 'DISPONIBLE') => ({ id: conLocal.id_local, numero: '3', estado, proyecto: { nombre: 'Strip Norte' } });
+
+    it('guarda la consulta con el local, sin modelo, desde la web y sin contactar', async () => {
+      localRepo.findOne.mockResolvedValue(local());
+      const s = await service.crearSolicitud(conLocal);
+      expect(localRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: conLocal.id_local, proyecto: { activo: true, esStripCenter: true } },
+      }));
+      expect(s).toMatchObject({ local: { numero: '3' }, modeloCasa: null, origen: 'WEB', contactado: false, visitaPreferida: null, visitaEstado: null });
+      expect(modeloRepo.findOne).not.toHaveBeenCalled();
+      expect(correo.enviarDesdeWeb).not.toHaveBeenCalled();
+    });
+
+    it('desde el panel (teléfono) queda contactada con el local', async () => {
+      localRepo.findOne.mockResolvedValue(local());
+      const { aceptaPrivacidad: _a, ...datos } = conLocal;
+      const s = await service.crearDesdePanel({ ...datos, origen: 'TELEFONO' as never, clienteInformado: true });
+      expect(s).toMatchObject({ local: { numero: '3' }, modeloCasa: null, origen: 'TELEFONO', contactado: true });
+    });
+
+    it('local arrendado -> 409 sin guardar', async () => {
+      localRepo.findOne.mockResolvedValue(local('ARRENDADO'));
+      await expect(service.crearSolicitud(conLocal)).rejects.toThrow(new ConflictException('Ese local ya está arrendado'));
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('local inexistente o de un strip center despublicado -> 404', async () => {
+      localRepo.findOne.mockResolvedValue(null);
+      await expect(service.crearSolicitud(conLocal)).rejects.toBeInstanceOf(NotFoundException);
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['con modelo y local', { ...dto, id_local: conLocal.id_local }],
+      ['sin modelo ni local', sinModelo],
+    ])('%s -> 400 sin consultar', async (_caso, datos) => {
+      await expect(service.crearSolicitud(datos)).rejects.toBeInstanceOf(BadRequestException);
+      expect(modeloRepo.findOne).not.toHaveBeenCalled();
+      expect(localRepo.findOne).not.toHaveBeenCalled();
+    });
+
+    it('con visita -> 400 sin guardar', async () => {
+      localRepo.findOne.mockResolvedValue(local());
+      const visita = new Date(Date.now() + 3 * 86_400_000).toISOString();
+      await expect(service.crearSolicitud({ ...conLocal, visitaPreferida: visita }))
+        .rejects.toThrow(new BadRequestException('Las visitas a locales se coordinan por teléfono'));
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('agendar una visita a una solicitud de local -> 400', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: null, local: local(), visitaPreferida: null, visitaEstado: null });
+      await expect(service.actualizarVisita('s1', { fecha: new Date(Date.now() + 86_400_000).toISOString() }, 'u1'))
+        .rejects.toThrow('Las visitas a locales se coordinan por teléfono');
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
+    it('cotizar una solicitud de local -> 400 sin guardar', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: null, local: local() });
+      await expect(service.emitirCotizacion('s1', { validez: 15 }, 'u1')).rejects.toThrow(new BadRequestException('Los locales no se cotizan'));
+      expect(cotizacionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('la bandeja, el CSV y la ficha traen el local con su strip center', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1' });
+      await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
+      await service.mostrarSolicitudes();
+      await service.obtenerSolicitud('s1');
+      expect(solicitudRepo.findAndCount.mock.calls[0][0].relations).toMatchObject({ local: { proyecto: true } });
+      expect(solicitudRepo.find.mock.calls[0][0].relations).toMatchObject({ local: { proyecto: true } });
+      expect(solicitudRepo.findOne.mock.calls[0][0].relations).toMatchObject({ local: { proyecto: { ciudad: { region: true } } } });
+    });
+
+    it('la etapa de una consulta de local se calcula como las demás', async () => {
+      solicitudRepo.findAndCount.mockResolvedValue([[{ id: 's1', contactado: true, descartadoEn: null, visitaEstado: null, reservas: [], modeloCasa: null, local: local() }], 1]);
+      const { solicitudes } = await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
+      expect(solicitudes[0].etapa).toBe('CONTACTADO');
+    });
+  });
+
   it('marcarContactado pone contactado=true', async () => {
     solicitudRepo.findOne.mockResolvedValue({ id: 's1', contactado: false });
     const s = await service.marcarContactado('s1');
@@ -202,6 +288,11 @@ describe('SolicitudService', () => {
         mensaje: null, contactado: true, visitaPreferida: null, visitaEstado: null, origen: 'WEB', reservas: [],
         proximoContacto: null, descartadoEn: new Date('2026-10-20T12:00:00Z'), motivoDescarte: 'OTRO', motivoDescarteDetalle: 'Se mudó',
         modeloCasa: { nombreModelo: 'Casa B', proyecto: { nombre: 'Los Robles' } },
+      }, {
+        id: 's4', creadoEn: new Date('2026-10-04T12:00:00Z'), nombre: 'Rita', apellido: 'Mora', correo: 'r@m.cl', celular: '+56944444444',
+        mensaje: null, contactado: false, visitaPreferida: null, visitaEstado: null, origen: 'WEB', reservas: [],
+        proximoContacto: null, descartadoEn: null, motivoDescarte: null, motivoDescarteDetalle: null,
+        modeloCasa: null, local: { numero: '3', proyecto: { nombre: 'Strip Norte' } },
       }]);
       cotizacionRepo.find.mockResolvedValue([{ solicitud: { id: 's2' } }]);
 
@@ -213,10 +304,12 @@ describe('SolicitudService', () => {
       );
       expect(csv.split('\r\n')[2]).toBe('2026-10-02T12:00:00.000Z;Luis;Soto;l@s.cl;+56922222222;Los Robles;Casa B;;Cotizado;;2026-10-12;2026-10-10T18:30:00.000Z;Confirmada;Teléfono');
       expect(csv.split('\r\n')[3]).toBe('2026-10-03T12:00:00.000Z;Eva;Paz;e@p.cl;+56933333333;Los Robles;Casa B;;Descartado;Otro: Se mudó;;;;Web');
+      // Una consulta por un local: el strip center como proyecto y "Local N" como modelo.
+      expect(csv.split('\r\n')[4]).toBe('2026-10-04T12:00:00.000Z;Rita;Mora;r@m.cl;+56944444444;Strip Norte;Local 3;;Nuevo;;;;;Web');
       // Una sola consulta de cotizaciones para todo el archivo.
       expect(cotizacionRepo.find).toHaveBeenCalledTimes(1);
       expect(auditoria.registrar).toHaveBeenCalledWith({
-        accion: 'EXPORTAR_SOLICITUDES', exito: true, idUsuario: 'u1', correo: 'a@x.cl', rol: 'SECRETARIO', detalle: { cantidad: 3 },
+        accion: 'EXPORTAR_SOLICITUDES', exito: true, idUsuario: 'u1', correo: 'a@x.cl', rol: 'SECRETARIO', detalle: { cantidad: 4 },
       });
     });
 

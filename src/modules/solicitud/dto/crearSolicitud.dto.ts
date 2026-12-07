@@ -34,8 +34,14 @@ export class CrearSolicitudDto{
     @MaxLength(2000)
     mensaje?:string;
     
+    // Exactamente uno de los dos (lo revisa SolicitudService): un modelo o un local de strip center.
+    @IsOptional()
     @IsUUID()
-    id_modelo_casa:string;
+    id_modelo_casa?:string;
+
+    @IsOptional()
+    @IsUUID()
+    id_local?:string;
 
     @IsOptional()
     @IsISO8601({strict:true})

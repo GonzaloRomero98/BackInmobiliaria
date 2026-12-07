@@ -29,6 +29,9 @@ const DESCRIPCIONES: Record<string, Texto> = {
     'DELETE proyectos/:id/definitivo': (n) => `Eliminó definitivamente ${n('el proyecto')}`,
     'POST proyectos/:id/entorno': (n) => `Recalculó el entorno ${n('del proyecto')}`,
     'PUT proyectos/:id/normativa': (n) => `Guardó la normativa ${n('del proyecto')}`,
+    'POST proyectos/:id/locales': (n) => `Agregó un local ${n('al proyecto')}`,
+    'PATCH locales/:id': () => 'Editó un local',
+    'DELETE locales/:id': () => 'Eliminó un local',
 
     'POST modeloCasa': () => 'Creó un modelo',
     'PATCH modeloCasa/:id': (n) => `Editó ${n('el modelo')}`,
@@ -97,6 +100,11 @@ export function describirAccion(r: RegistroDescribible, nombres: ReadonlyMap<str
     if (r.metodo === 'PATCH' && ruta.patron === 'solicitudes/:id/descarte') {
         const motivo = ETIQUETA_MOTIVO_DESCARTE[r.detalle?.motivo as MotivoDescarte];
         return motivo ? `Descartó una solicitud (${motivo})` : 'Descartó una solicitud';
+    }
+    if (r.metodo === 'PATCH' && ruta.patron === 'locales/:id/estado') {
+        const { nombre, estado } = r.detalle ?? {};
+        const texto = { ARRENDADO: 'arrendado', DISPONIBLE: 'disponible' }[estado as string];
+        return typeof nombre === 'string' && texto ? `Marcó el local «${nombre}» como ${texto}` : 'Cambió el estado de un local';
     }
 
     const texto = DESCRIPCIONES[`${r.metodo} ${ruta.patron}`];
