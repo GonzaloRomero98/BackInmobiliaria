@@ -76,7 +76,7 @@ export class ModeloCasaService{
         await this.exigirConfirmacionNormativa(modeloCasa, crearModeloCasaDto.confirmarExceso);
 
         if(await this.buscarPorNombre(modeloCasa.nombreModelo)){
-            throw new ConflictException("Ya se ha ingresado esta propiedad")
+            throw new ConflictException("Ya existe un modelo con ese nombre. Elige otro.")
         }
 
         return this.modeloCasaRepository.save(modeloCasa)
@@ -98,7 +98,7 @@ export class ModeloCasaService{
             // Si solo cambian mayúsculas ("casa a" -> "Casa A") la búsqueda encuentra al mismo modelo, y eso está permitido.
             const existeCasa = await this.buscarPorNombre(cambios.nombreModelo);
             if(existeCasa && existeCasa.id !== id){
-                throw new ConflictException("Ya se ha ingresado esta propiedad");
+                throw new ConflictException("Ya existe un modelo con ese nombre. Elige otro.");
             }
         }
 
@@ -110,13 +110,13 @@ export class ModeloCasaService{
         return this.modeloCasaRepository.manager.transaction(async (manager) => {
             const actual = await manager.findOne(ModeloCasa, {where:{id}, lock:{mode:'pessimistic_write'}, loadEagerRelations:false});
             if(!actual){
-                throw new NotFoundException('No se encontro el modelo de la casa');
+                throw new NotFoundException('No se encontró el modelo');
             }
             modelo.unidadesReservadas = actual.unidadesReservadas;
             modelo.unidadesVendidas = actual.unidadesVendidas;
             const ocupadas = modelo.unidadesReservadas + modelo.unidadesVendidas;
             if(cambios.unidades !== undefined && cambios.unidades < ocupadas){
-                throw new BadRequestException(`Hay ${ocupadas} unidades reservadas o vendidas`);
+                throw new BadRequestException(`No puedes dejar menos de ${ocupadas} unidades: hay ${ocupadas} reservadas o vendidas.`);
             }
             modelo.estado = calcularEstado(modelo.unidades, modelo.unidadesReservadas, modelo.unidadesVendidas);
             return manager.save(ModeloCasa, modelo);
@@ -201,7 +201,7 @@ export class ModeloCasaService{
         return this.modeloCasaRepository.manager.transaction(async (manager) => {
             const modelo = await manager.findOne(ModeloCasa, {where:{id}, select:{id:true, nombreModelo:true}, loadEagerRelations:false});
             if(!modelo){
-                throw new NotFoundException('No se encontro el modelo de la casa');
+                throw new NotFoundException('No se encontró el modelo');
             }
             const solicitudes = await manager.count(Solicitud, {where:{modeloCasa:{id}}});
             if(solicitudes > 0){
@@ -217,7 +217,7 @@ export class ModeloCasaService{
         const unicos = [... new Set(ids)];
         const caracteristicas = await this.caracteristicaRepository.findBy({id:In(unicos)});
         if(caracteristicas.length !== unicos.length){
-            throw new BadRequestException('Algunas caracteristicas seleccionadas no existen');
+            throw new BadRequestException('Algunas características elegidas ya no existen. Recarga la página.');
         }
         return caracteristicas;
     }
@@ -250,7 +250,7 @@ export class ModeloCasaService{
         const modelo = await this.modeloCasaRepository.findOne({where:{id:id,activo:true,proyecto:{activo:true}},order:{fotos:{orden:'ASC'}}});
 
         if(!modelo){
-            throw new NotFoundException('No se encontro el modelo de la casa');
+            throw new NotFoundException('No se encontró el modelo');
         }
 
         return modelo;
@@ -263,7 +263,7 @@ export class ModeloCasaService{
     async obtenerModeloAdmin(id:string):Promise<ModeloCasa>{
         const modelo = await this.modeloCasaRepository.findOne({where:{id}, order:{fotos:{orden:'ASC'}}});
         if(!modelo){
-            throw new NotFoundException('No se encontro el modelo de la casa');
+            throw new NotFoundException('No se encontró el modelo');
         }
         return modelo;
     }
@@ -272,13 +272,13 @@ export class ModeloCasaService{
         this.s3Service.exigirArchivo(agregarFotoDto.urlImagen, 'modelosImagenes');
         const modelo = await this.modeloCasaRepository.findOne({where:{id}});
         if(!modelo){
-            throw new NotFoundException('Modelo de la casa no encontrado');
+            throw new NotFoundException('No se encontró el modelo');
         }
 
         const existeFoto = await this.galeriaRepository.findOne({where:{urlImagen:agregarFotoDto.urlImagen, modeloCasa:{id}}});
 
         if(existeFoto){
-            throw new ConflictException('Esta foto ya esta en la galeria del modelo de casa')
+            throw new ConflictException('Esta foto ya está en la galería del modelo')
         }
 
         const foto = new GaleriaModeloCasa();

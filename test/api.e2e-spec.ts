@@ -1493,7 +1493,7 @@ describe('API (e2e, BD simulada)', () => {
       it('DELETE sin correo válido -> 400 con el mismo mensaje; no borra nada', async () => {
         for (const consulta of ['?correo=x', '', '?correo=a@b.cl&correo=c@d.cl']) {
           const res = await http().delete(`/api/solicitudes${consulta}`).set(auth(adminToken)).expect(400);
-          expect(res.body.message).toEqual(['Debe indicar un correo válido']);
+          expect(res.body.message).toEqual(['Debes indicar un correo válido']);
         }
         expect(repo(Solicitud).delete).not.toHaveBeenCalled();
       });

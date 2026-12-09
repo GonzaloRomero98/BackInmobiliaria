@@ -484,8 +484,18 @@ describe('SolicitudService', () => {
       const [para, asunto, texto] = correo.enviarDesdeWeb.mock.calls[0];
       expect([para, asunto]).toEqual(['j@p.cl', 'Recibimos tu solicitud de visita: Los Robles']);
       expect(texto).toMatch(/^Hola Juan:\n/);
-      expect(texto).toContain('dentro de 48 horas');
+      expect(texto).toContain('dentro de 48 horas hábiles');
+      expect(texto).toMatch(/para el [^\s,]+ \d{1,2} de [^\s,]+ a las \d{2}:\d{2}\./);
       expect(texto).toContain('destination=1%20Sur%20100');
+      // Sin teléfono de la sala no se ofrece cómo cambiar la visita.
+      expect(texto).not.toContain('llámanos');
+    });
+
+    it('con teléfono de la sala el correo dice cómo cambiar la visita', async () => {
+      modeloRepo.findOne.mockResolvedValue({ ...conSala, proyecto: { ...conSala.proyecto, salaTelefono: '+56 9 1111 2222' } });
+      await service.crearSolicitud({ ...dto, visitaPreferida: enDias(2) });
+      const texto: string = correo.enviarDesdeWeb.mock.calls[0][2];
+      expect(texto).toContain('Si no puedes asistir o quieres cambiar la hora, llámanos al +56 9 1111 2222.\n\nSaludos,');
     });
 
     it('desde la web el saludo no lleva el texto libre del nombre', async () => {
@@ -577,7 +587,7 @@ describe('SolicitudService', () => {
       expect(await service.enviarRecordatorios()).toBe(1);
 
       expect(correo.enviar).toHaveBeenCalledTimes(1);
-      expect(correo.enviar).toHaveBeenCalledWith('j@p.cl', 'Recordatorio de visita: Los Robles', expect.stringContaining('Te recordamos que mañana'));
+      expect(correo.enviar).toHaveBeenCalledWith('j@p.cl', 'Recordatorio de visita: Los Robles', expect.stringContaining('Te recordamos tu visita de mañana, '));
       expect(solicitudRepo.find.mock.calls[0][0].where.visitaEstado).toBe('CONFIRMADA');
     });
 

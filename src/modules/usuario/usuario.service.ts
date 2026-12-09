@@ -29,13 +29,13 @@ export class UsuarioService{
 
     async crearUsuario(usuarioDto: CrearUsuarioDto):Promise<Usuario>{
         if(await this.usuarioPorCorreo(usuarioDto.correo)){
-            throw new ConflictException('Ya existe un  usuario para este correo');
+            throw new ConflictException('Ya existe una cuenta con este correo.');
         }
 
         const {rol:nombreRol, ...datos } = usuarioDto;
         const rol = await this.rolService.ObtenerRolByNombre(nombreRol);
         if(!rol){
-            throw new BadRequestException('El rol no se encuentra en la base de datos');
+            throw new BadRequestException('El rol elegido no existe.');
         }
 
         const contrasenaHash = await bcrypt.hash(usuarioDto.contrasena, 10);

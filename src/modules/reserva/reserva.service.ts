@@ -57,7 +57,7 @@ export class ReservaService{
             const modelo = await this.bloquearModelo(manager, reserva.solicitud.modeloCasa!.id);
             const actual = await manager.findOne(Reserva, {where:{id}, loadEagerRelations:false});
             if(actual?.estado !== EstadoReserva.RESERVADA || estado === EstadoReserva.RESERVADA){
-                throw new BadRequestException('Transición no permitida');
+                throw new BadRequestException('Esta reserva ya está vendida o anulada y no se puede cambiar.');
             }
             const reservadas = modelo.unidadesReservadas - 1;
             const vendidas = modelo.unidadesVendidas + (estado === EstadoReserva.VENDIDA ? 1 : 0);
@@ -76,7 +76,7 @@ export class ReservaService{
     private async bloquearModelo(manager:EntityManager, id:string):Promise<ModeloCasa>{
         const modelo = await manager.findOne(ModeloCasa, {where:{id}, lock:{mode:'pessimistic_write'}, loadEagerRelations:false});
         if(!modelo){
-            throw new NotFoundException('No se encontro el modelo de la casa');
+            throw new NotFoundException('No se encontró el modelo');
         }
         return modelo;
     }

@@ -131,7 +131,7 @@ describe('MetricasService', () => {
   it('registrarEvento de un modelo inexistente o en borrador: 404 y no guarda', async () => {
     const { service, eventos } = servicio({ unidades: '0', reservados: '0', vendidos: '0' });
     await expect(service.registrarEvento({ id_modelo_casa: 'borrador', tipo: TipoEventoModelo.QR_ESCANEADO }))
-      .rejects.toThrow('Modelo no encontrado');
+      .rejects.toThrow('No se encontró el modelo');
     expect(eventos.save).not.toHaveBeenCalled();
   });
 

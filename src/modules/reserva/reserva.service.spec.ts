@@ -136,7 +136,7 @@ describe('ReservaService', () => {
 
     it.each([EstadoReserva.VENDIDA, EstadoReserva.ANULADA])('desde %s lanza BadRequestException', async (actual) => {
       conReserva(actual);
-      await expect(service.cambiarEstado('r1', EstadoReserva.ANULADA)).rejects.toThrow(new BadRequestException('Transición no permitida'));
+      await expect(service.cambiarEstado('r1', EstadoReserva.ANULADA)).rejects.toThrow(new BadRequestException('Esta reserva ya está vendida o anulada y no se puede cambiar.'));
       expect(manager.update).not.toHaveBeenCalled();
     });
 
@@ -148,7 +148,7 @@ describe('ReservaService', () => {
         if (entidad === ModeloCasa) return modelo;
         return null;
       });
-      await expect(service.cambiarEstado('r1', EstadoReserva.ANULADA)).rejects.toThrow(new BadRequestException('Transición no permitida'));
+      await expect(service.cambiarEstado('r1', EstadoReserva.ANULADA)).rejects.toThrow(new BadRequestException('Esta reserva ya está vendida o anulada y no se puede cambiar.'));
       expect(manager.update).not.toHaveBeenCalled();
       expect(manager.save).not.toHaveBeenCalled();
     });

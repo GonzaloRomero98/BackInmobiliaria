@@ -32,7 +32,7 @@ export class RegistroDto{
     @Matches(/^\+569\d{8}$/, {message:'El celular debe ser un móvil chileno: +56 9 XXXX XXXX'})
     celular:string;
 
-    @Equals(true, {message:'Debe aceptar la política de privacidad'})
+    @Equals(true, {message:'Debes aceptar la política de privacidad'})
     aceptaPrivacidad:boolean;
 }
 

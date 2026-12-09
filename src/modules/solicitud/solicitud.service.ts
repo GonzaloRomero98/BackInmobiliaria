@@ -33,9 +33,12 @@ const fechaHoraChile = (fecha: Date) => fecha.toLocaleString('es-CL', {
 const diaChile = (fecha: Date) => fecha.toLocaleDateString('en-CA', {timeZone:'America/Santiago'});
 const PROXIMO_CONTACTO_DIAS_MAXIMOS = 180;
 // Para el cliente se usa una fecha más legible, por ejemplo "martes, 24 de noviembre, 11:00".
-const fechaParaCliente = (fecha: Date) => fecha.toLocaleString('es-CL', {
-    timeZone:'America/Santiago', weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
-});
+// "lunes 14 de diciembre a las 10:00", en hora de Chile.
+const fechaParaCliente = (fecha: Date) => {
+    const dia = fecha.toLocaleDateString('es-CL', {timeZone:'America/Santiago', weekday:'long', day:'numeric', month:'long'}).replace(',', '');
+    const hora = fecha.toLocaleTimeString('es-CL', {timeZone:'America/Santiago', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+    return `${dia} a las ${hora}`;
+};
 
 const RETENCION_DIAS_POR_DEFECTO = 365;
 // Un valor menor (o vacío, que Number() convierte en 0) borraría casi todas las solicitudes.
@@ -96,7 +99,7 @@ export class SolicitudService{
             : null;
 
         if(id_modelo_casa && !modeloCasa){
-            throw new NotFoundException('El modelo de la casa ingresado no existe');
+            throw new NotFoundException('El modelo elegido no existe o ya no está publicado.');
         }
         const visitaPreferida = modeloCasa ? this.validarVisita(crearSolicitudDto.visitaPreferida, modeloCasa, desdePanel) : null;
 
@@ -147,16 +150,18 @@ export class SolicitudService{
             nombre ? `Hola ${nombre}:` : 'Hola:',
             '',
             recordatorio
-                ? `Te recordamos que mañana tienes tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}): ${fecha}.`
+                ? `Te recordamos tu visita de mañana, ${fecha}, a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}).`
                 : confirmada
                 ? `Tu visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}) está confirmada para el ${fecha}.`
-                : `Recibimos tu solicitud de visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}) para el ${fecha}. Te contactaremos dentro de 48 horas para confirmarla.`,
+                : `Recibimos tu solicitud de visita a la sala de ventas de ${proyecto.nombre} (modelo ${modelo.nombreModelo}) para el ${fecha}. Te contactaremos dentro de 48 horas hábiles para confirmarla.`,
             '',
             `Dirección: ${proyecto.salaDireccion}`,
             proyecto.salaHorario ? `Horario: ${proyecto.salaHorario}` : null,
             proyecto.salaTelefono ? `Teléfono: ${proyecto.salaTelefono}` : null,
             `Cómo llegar: https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destino)}`,
             '',
+            // Sin teléfono de la sala no se ofrece otra vía: nadie asegura que se lean las respuestas a este correo.
+            ...(proyecto.salaTelefono ? [`Si no puedes asistir o quieres cambiar la hora, llámanos al ${proyecto.salaTelefono}.`, ''] : []),
             'Saludos,',
             'Equipo de ventas Inmocap',
         ];

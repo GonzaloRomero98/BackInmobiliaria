@@ -283,7 +283,7 @@ describe('ModeloCasaService', () => {
       it('400 si baja por debajo de lo reservado o vendido, sin guardar', async () => {
         modeloRepo.findOne.mockResolvedValue(ocupado());
         await expect(service.actualizarModeloCasa('m1', { unidades: 2 }))
-          .rejects.toThrow(new BadRequestException('Hay 3 unidades reservadas o vendidas'));
+          .rejects.toThrow(new BadRequestException('No puedes dejar menos de 3 unidades: hay 3 reservadas o vendidas.'));
         expect(modeloRepo.save).not.toHaveBeenCalled();
       });
 
@@ -308,7 +308,7 @@ describe('ModeloCasaService', () => {
         modeloRepo.findOne.mockResolvedValue({ ...existente(), unidades: 3, unidadesReservadas: 0, unidadesVendidas: 0 });
         bloqueo.findOne.mockResolvedValue({ id: 'm1', unidadesReservadas: 2, unidadesVendidas: 0 });
         await expect(service.actualizarModeloCasa('m1', { unidades: 1 }))
-          .rejects.toThrow(new BadRequestException('Hay 2 unidades reservadas o vendidas'));
+          .rejects.toThrow(new BadRequestException('No puedes dejar menos de 2 unidades: hay 2 reservadas o vendidas.'));
         expect(modeloRepo.save).not.toHaveBeenCalled();
       });
 

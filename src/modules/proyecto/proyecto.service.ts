@@ -273,7 +273,7 @@ export class ProyectoService{
     private async buscarCiudad(id_ciudad:number): Promise<Ciudad>{
         const ciudad = await this.ciudadRepository.findOne({where:{id:id_ciudad}});
         if(!ciudad){
-            throw new NotFoundException('La ciudad seleccionada no existe en la bd');
+            throw new NotFoundException('La comuna elegida no existe.');
         }
         return ciudad;
     }

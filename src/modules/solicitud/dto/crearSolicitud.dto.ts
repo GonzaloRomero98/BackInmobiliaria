@@ -47,7 +47,7 @@ export class CrearSolicitudDto{
     @IsISO8601({strict:true})
     visitaPreferida?:string;
 
-    @Equals(true, {message:'Debe aceptar la política de privacidad'})
+    @Equals(true, {message:'Debes aceptar la política de privacidad'})
     aceptaPrivacidad:boolean;
 
 }

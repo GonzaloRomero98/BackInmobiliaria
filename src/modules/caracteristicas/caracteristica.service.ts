@@ -17,7 +17,7 @@ export class CaracteristicaService{
             where:{nombre:Raw((columna) => `LOWER(${columna}) = LOWER(:nombre)`, {nombre:crearCaractersiticaDto.nombre})},
         });
         if(existeCaract){
-            throw new ConflictException('La caracteristica ingresada ya existe');
+            throw new ConflictException('Esa característica ya existe');
         }
 
         const caracteristica = await this.caracteristicaRepository.create({nombre:crearCaractersiticaDto.nombre});

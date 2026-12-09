@@ -76,7 +76,7 @@ export class MetricasService{
     // Solo cuenta modelos publicados, así un id inventado no suma.
     async registrarEvento({id_modelo_casa, tipo}:RegistrarEventoDto):Promise<void>{
         if(!(await this.modeloCasaRepository.exists({where:{id:id_modelo_casa, activo:true}}))){
-            throw new NotFoundException('Modelo no encontrado');
+            throw new NotFoundException('No se encontró el modelo');
         }
         await this.eventoRepository.save({tipo, modeloCasa:{id:id_modelo_casa}});
     }
