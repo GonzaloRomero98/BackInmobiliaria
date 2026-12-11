@@ -99,9 +99,10 @@ export class MetricasService{
                 .select('SUM(m.unidades)', 'unidades')
                 .addSelect('SUM(m.unidadesReservadas)', 'reservados')
                 .addSelect('SUM(m.unidadesVendidas)', 'vendidos')
+                .addSelect('SUM(m.unidadesArriendo)', 'enArriendo')
                 // El inventario es de venta: los arriendos no suman unidades (las casas de particulares siempre son arriendo).
                 .where('m.activo = true AND m.tipoOperacion = :venta', {venta:TipoOperacion.VENTA})
-                .getRawOne<{unidades:string|null, reservados:string|null, vendidos:string|null}>(),
+                .getRawOne<{unidades:string|null, reservados:string|null, vendidos:string|null, enArriendo:string|null}>(),
             this.proyectoRepository.count({where:{activo:true, deParticular:false}}),
             this.reservaRepository.count({where:{creadoEn:MoreThanOrEqual(mes)}}),
             this.reservaRepository.count({where:{estado:EstadoReserva.VENDIDA, actualizadoEn:MoreThanOrEqual(mes)}}),
@@ -135,6 +136,7 @@ export class MetricasService{
         const unidades = Number(casas?.unidades ?? 0);
         const reservados = Number(casas?.reservados ?? 0);
         const vendidos = Number(casas?.vendidos ?? 0);
+        const enArriendo = Number(casas?.enArriendo ?? 0);
 
         const conteoSemana = new Map<string, number>();
         for(const {creadoEn} of recientes){
@@ -148,7 +150,7 @@ export class MetricasService{
 
         return {
             solicitudes: {total, pendientes, ultimos30Dias, previos30Dias, porSemana:semanas},
-            modelos: {publicados, borradores, unidades, disponibles: unidades - reservados - vendidos, reservados, vendidos},
+            modelos: {publicados, borradores, unidades, disponibles: unidades - reservados - vendidos - enArriendo, enArriendo, reservados, vendidos},
             proyectosActivos,
             reservas: {reservasMes, ventasMes},
             visitas,
@@ -168,7 +170,7 @@ export class MetricasService{
             this.solicitudRepository.count({where:{creadoEn:MoreThanOrEqual(inicioSemana(ahora))}}),
             this.proximasVisitas(ahora, 8),
             this.reservaRepository.findAndCount({
-                where:{estado:EstadoReserva.RESERVADA}, relations:{solicitud:{modeloCasa:{proyecto:true}}}, order:{creadoEn:'ASC'}, take:5,
+                where:{estado:EstadoReserva.RESERVADA}, relations:{solicitud:{modeloCasa:{proyecto:true}}, unidad:true}, order:{creadoEn:'ASC'}, take:5,
             }),
             this.reservaRepository.count({where:{estado:EstadoReserva.VENDIDA, actualizadoEn:MoreThanOrEqual(inicioMes(ahora))}}),
             // Las atrasadas primero. "Hoy" es el día de Chile; proximo_contacto es una fecha sin hora.

@@ -7,9 +7,7 @@ import { CrearLocalDto } from "./dto/crearLocal.dto";
 import { ActualizarLocalDto } from "./dto/actualizarLocal.dto";
 import { Solicitud } from "../solicitud/entities/solicitud.entity";
 import { EstadoLocal } from "./proyecto.enum";
-
-// Orden natural del número del plano: "2" antes de "10", "2A" después de "2".
-const compararNumero = (a:string, b:string) => a.localeCompare(b, 'es', {numeric:true, sensitivity:'base'});
+import { ordenNatural } from "../unidad/numeracion";
 
 @Injectable()
 export class LocalService{
@@ -25,7 +23,7 @@ export class LocalService{
             throw new NotFoundException('El strip center no fue encontrado');
         }
         const locales = await this.localRepository.find({where:{proyecto:{id:idProyecto}}});
-        return locales.sort((a, b) => compararNumero(a.numero, b.numero));
+        return locales.sort((a, b) => ordenNatural(a.numero, b.numero));
     }
 
     // Para el panel: también los de strip centers despublicados.
@@ -35,7 +33,7 @@ export class LocalService{
             relations:{proyecto:true},
             loadEagerRelations:false,
         });
-        return locales.sort((a, b) => compararNumero(a.proyecto.nombre, b.proyecto.nombre) || compararNumero(a.numero, b.numero));
+        return locales.sort((a, b) => ordenNatural(a.proyecto.nombre, b.proyecto.nombre) || ordenNatural(a.numero, b.numero));
     }
 
     async crear(idProyecto:string, dto:CrearLocalDto):Promise<Local>{

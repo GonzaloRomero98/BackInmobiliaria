@@ -9,7 +9,7 @@ import { CrearSolicitudDto } from "./dto/crearSolicitud.dto";
 import { ListarSolicitudesDto } from "./dto/listarSolicitudes.dto";
 import { AuditoriaService } from "../auditoria/auditoria.service";
 import { Reserva } from "../reserva/entities/reserva.entity";
-import { ESTADOS_ACTIVOS, EstadoReserva } from "../reserva/reserva.enum";
+import { ESTADOS_CONSERVADOS, EstadoReserva } from "../reserva/reserva.enum";
 import { CorregirDatosSolicitudDto } from "./dto/corregirDatosSolicitud.dto";
 import { escaparLike } from "../auditoria/auditoria.service";
 import { NotaSolicitud } from "./entities/notaSolicitud.entity";
@@ -25,6 +25,7 @@ import { calcularEtapa, SIN_CONTACTAR, tieneReservaActiva } from "./etapa";
 import { DescartarSolicitudDto } from "./dto/descartarSolicitud.dto";
 import { Local } from "../proyecto/entities/local.entity";
 import { EstadoLocal } from "../proyecto/proyecto.enum";
+import { Unidad } from "../unidad/entities/unidad.entity";
 
 const fechaHoraChile = (fecha: Date) => fecha.toLocaleString('es-CL', {
     timeZone:'America/Santiago', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
@@ -47,6 +48,7 @@ export const RETENCION_DIAS_MINIMOS = 30;
 const MSJ_RESERVA_ACTIVA = 'La solicitud tiene una reserva activa o una venta; sus datos se conservan para ejecutar el contrato. Si la reserva se anula, se podrá eliminar.';
 const VISITA_DIAS_MAXIMOS = 60;
 const MSJ_VISITA_LOCAL = 'Las visitas a locales se coordinan por teléfono';
+const MSJ_COTIZAR_ARRIENDO = 'Las casas en arriendo no se cotizan';
 const CAMPOS_CONTACTO = ['nombre', 'apellido', 'correo', 'celular'] as const;
 const LISTA = new Intl.ListFormat('es', {type:'conjunction'});
 
@@ -101,6 +103,7 @@ export class SolicitudService{
         if(id_modelo_casa && !modeloCasa){
             throw new NotFoundException('El modelo elegido no existe o ya no está publicado.');
         }
+        const unidad = modeloCasa && crearSolicitudDto.id_unidad ? await this.unidadConsultable(crearSolicitudDto.id_unidad, modeloCasa) : null;
         const visitaPreferida = modeloCasa ? this.validarVisita(crearSolicitudDto.visitaPreferida, modeloCasa, desdePanel) : null;
 
         const solicitud = new Solicitud();
@@ -112,6 +115,7 @@ export class SolicitudService{
             solicitud.consentimientoEn = new Date();
             solicitud.modeloCasa = modeloCasa;
             solicitud.local = local;
+            solicitud.unidad = unidad;
             solicitud.visitaPreferida = visitaPreferida;
             solicitud.visitaEstado = visitaPreferida ? (desdePanel ? EstadoVisita.CONFIRMADA : EstadoVisita.POR_CONFIRMAR) : null;
             solicitud.origen = origen;
@@ -120,6 +124,21 @@ export class SolicitudService{
         const guardada = await this.solicitudRepository.save(solicitud);
         if(visitaPreferida) this.avisarVisita(guardada, desdePanel);
         return guardada;
+    }
+
+    // Una casa del modelo que sigue en arriendo. Sin bloqueo: si la marcan arrendada justo después, el ejecutivo lo ve en la ficha.
+    private async unidadConsultable(id:string, modeloCasa:ModeloCasa):Promise<Unidad>{
+        const unidad = await this.solicitudRepository.manager.findOne(Unidad, {where:{id}, relations:{modeloCasa:true}, loadEagerRelations:false});
+        if(!unidad){
+            throw new NotFoundException('La casa no existe');
+        }
+        if(unidad.modeloCasa.id !== modeloCasa.id){
+            throw new BadRequestException('Esa casa no es de este modelo');
+        }
+        if(unidad.arriendo !== 'DISPONIBLE'){
+            throw new ConflictException('Esa casa ya fue arrendada');
+        }
+        return unidad;
     }
 
     // Solo un local disponible de un strip center publicado, y sin visita.
@@ -208,7 +227,7 @@ export class SolicitudService{
     }
 
     mostrarSolicitudes(): Promise<Solicitud[]>{
-        return this.solicitudRepository.find({relations:{modeloCasa:true, local:{proyecto:true}, reservas:true},order:{creadoEn:'DESC'}})
+        return this.solicitudRepository.find({relations:{modeloCasa:true, local:{proyecto:true}, unidad:true, reservas:{unidad:true}},order:{creadoEn:'DESC'}})
     }
 
     async listarSolicitudes({pagina, limite, filtro, buscar}:ListarSolicitudesDto){
@@ -231,7 +250,7 @@ export class SolicitudService{
         };
         const [[solicitudes, total], pendientes] = await Promise.all([
             this.solicitudRepository.findAndCount({
-                where, relations:{modeloCasa:true, local:{proyecto:true}, reservas:true},
+                where, relations:{modeloCasa:true, local:{proyecto:true}, unidad:true, reservas:{unidad:true}},
                 // id desempata las solicitudes del mismo instante; sin él una fila podría repetirse entre páginas.
                 order:{creadoEn:'DESC', id:'ASC'},
                 skip:(pagina - 1) * limite, take:limite,
@@ -247,15 +266,15 @@ export class SolicitudService{
 
     async obtenerSolicitud(id:string){
         // Las relaciones eager no se cargan dentro de una relación pedida a mano, por eso se pide la ciudad.
-        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:{proyecto:{ciudad:{region:true}}}, local:{proyecto:{ciudad:{region:true}}}, reservas:true}});
+        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:{proyecto:{ciudad:{region:true}}}, local:{proyecto:{ciudad:{region:true}}}, unidad:true, reservas:{unidad:true}}});
         if(!solicitud){
             throw new NotFoundException('Solicitud no encontrada');
         }
         const autor = {relations:{usuario:true}, loadEagerRelations:false} as const;
         const [notas, cotizaciones] = await Promise.all([
             this.notaRepository.find({
-                where:{solicitud:{id}}, ...autor, order:{creadoEn:'DESC'},
-                select:{id:true, texto:true, creadoEn:true, usuario:{id:true, nombre:true}},
+                where:{solicitud:{id}}, loadEagerRelations:false, relations:{usuario:true, solicitudRelacionada:true}, order:{creadoEn:'DESC'},
+                select:{id:true, texto:true, creadoEn:true, usuario:{id:true, nombre:true}, solicitudRelacionada:{id:true}},
             }),
             this.cotizacionRepository.find({
                 where:{solicitud:{id}}, ...autor, order:{folio:'DESC'},
@@ -373,13 +392,16 @@ export class SolicitudService{
 
     // Guarda el precio y el modelo leídos aquí junto con las condiciones elegidas. El folio lo asigna la BD.
     async emitirCotizacion(id:string, dto:CrearCotizacionDto, idUsuario:string):Promise<Cotizacion>{
-        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:true}});
+        const solicitud = await this.solicitudRepository.findOne({where:{id}, relations:{modeloCasa:true, unidad:true}});
         if(!solicitud){
             throw new NotFoundException('Solicitud no encontrada');
         }
         const modelo = solicitud.modeloCasa;
         if(!modelo){
             throw new BadRequestException('Los locales no se cotizan');
+        }
+        if(solicitud.unidad){
+            throw new BadRequestException(MSJ_COTIZAR_ARRIENDO);
         }
         // El crédito (pie, tasa, plazo) solo aplica a la venta; en arriendo se guarda null aunque vengan.
         const esVenta = modelo.tipoOperacion === TipoOperacion.VENTA;
@@ -509,9 +531,9 @@ export class SolicitudService{
             return 0;
         }
         const limite = new Date(Date.now() - dias * 24 * 60 * 60 * 1000);
-        // Las solicitudes con reserva activa o venta se conservan mientras dure el contrato.
+        // Las solicitudes con reserva activa o venta se conservan mientras dure el contrato, y las de una venta devuelta como su historial.
         const protegidas = await this.reservaRepository.find({
-            where:{estado:In(ESTADOS_ACTIVOS)}, relations:{solicitud:true}, select:{id:true, solicitud:{id:true}},
+            where:{estado:In(ESTADOS_CONSERVADOS)}, relations:{solicitud:true}, select:{id:true, solicitud:{id:true}},
         });
         // Si alguien reserva una de estas solicitudes justo ahora, falla todo y se reintenta mañana.
         const ids = protegidas.map((r) => r.solicitud.id);

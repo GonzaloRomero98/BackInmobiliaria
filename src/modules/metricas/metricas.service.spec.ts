@@ -57,6 +57,8 @@ describe('MetricasService', () => {
       count: jest.fn(async ({ where }) => (where.estado ? 1 : 6)),
       findAndCount: jest.fn().mockResolvedValue([[
         { id: 'r1', lote: 'Lote 4', creadoEn: new Date(2026, 10, 1), solicitud: { id: 's9', nombre: 'Eva', apellido: 'Díaz', modeloCasa: { nombreModelo: 'Aurora', proyecto: { nombre: 'Los Robles' } } } },
+        // Una reserva vieja sin unidad: el lote sale null y no se cae.
+        { id: 'r2', lote: null, creadoEn: new Date(2026, 10, 2), solicitud: { id: 's10', nombre: 'Ana', apellido: 'Rojas', modeloCasa: { nombreModelo: 'Aurora', proyecto: { nombre: 'Los Robles' } } } },
       ], 2]),
     };
 
@@ -85,6 +87,13 @@ describe('MetricasService', () => {
       experiencia3d: { escaneosQr: 9, sesionesAr: 4 },
     });
     expect(qbUnidades.where).toHaveBeenCalledWith('m.activo = true AND m.tipoOperacion = :venta', { venta: 'VENTA' });
+  });
+
+  it('las casas en arriendo salen de disponibles y se informan aparte', async () => {
+    const { service, qbUnidades } = servicio({ unidades: '10', reservados: '0', vendidos: '2', enArriendo: '1' });
+    const r = await service.resumen(AHORA);
+    expect(r.modelos).toMatchObject({ unidades: 10, disponibles: 7, enArriendo: 1, reservados: 0, vendidos: 2 });
+    expect(qbUnidades.addSelect).toHaveBeenCalledWith('SUM(m.unidadesArriendo)', 'enArriendo');
   });
 
   it('pendientes del resumen no cuenta las descartadas', async () => {
@@ -184,7 +193,10 @@ describe('MetricasService', () => {
       visitas: { proximos7Dias: 3, proximas: [expect.objectContaining({ id: 's1', modelo: 'Aurora' })] },
       reservas: {
         enCurso: 2, ventasMes: 1,
-        porCerrar: [{ id: 'r1', idSolicitud: 's9', nombre: 'Eva', apellido: 'Díaz', lote: 'Lote 4', creadoEn: new Date(2026, 10, 1), modelo: 'Aurora', proyecto: 'Los Robles' }],
+        porCerrar: [
+          { id: 'r1', idSolicitud: 's9', nombre: 'Eva', apellido: 'Díaz', lote: 'Lote 4', creadoEn: new Date(2026, 10, 1), modelo: 'Aurora', proyecto: 'Los Robles' },
+          { id: 'r2', idSolicitud: 's10', nombre: 'Ana', apellido: 'Rojas', lote: null, creadoEn: new Date(2026, 10, 2), modelo: 'Aurora', proyecto: 'Los Robles' },
+        ],
       },
       paraLlamar: {
         total: 6,
@@ -196,7 +208,9 @@ describe('MetricasService', () => {
       where: { proximoContacto: LessThanOrEqual('2026-11-12'), descartadoEn: IsNull() }, order: { proximoContacto: 'ASC', creadoEn: 'ASC' }, take: 5,
     }));
     expect(solicitudes.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ take: 8, order: { visitaPreferida: 'ASC' } }));
-    expect(reservas.findAndCount).toHaveBeenCalledWith(expect.objectContaining({ where: { estado: 'RESERVADA' }, order: { creadoEn: 'ASC' } }));
+    expect(reservas.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      where: { estado: 'RESERVADA' }, order: { creadoEn: 'ASC' }, relations: expect.objectContaining({ unidad: true }),
+    }));
     expect(solicitudes.count).toHaveBeenCalledWith({ where: { creadoEn: expect.objectContaining({ _value: chile('2026-11-12T00:00:00-03:00') }) } });
     expect(solicitudes.count).toHaveBeenCalledWith({ where: { creadoEn: expect.objectContaining({ _value: chile('2026-11-09T00:00:00-03:00') }) } });
     expect(reservas.count).toHaveBeenCalledWith({ where: { estado: 'VENDIDA', actualizadoEn: expect.objectContaining({ _value: chile('2026-11-01T00:00:00-03:00') }) } });

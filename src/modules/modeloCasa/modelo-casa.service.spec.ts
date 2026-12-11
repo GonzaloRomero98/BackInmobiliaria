@@ -1,11 +1,13 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Repository } from 'typeorm';
+import { BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common';
+import { DataSource, Repository } from 'typeorm';
+import { UnidadService } from '../unidad/unidad.service';
 import { ModeloCasaService } from './modelo-casa.service';
 import { ModeloCasa } from './entities/modeloCasa.entity';
 import { Proyecto } from '../proyecto/entities/proyecto.entity';
 import { Caracteristica } from '../caracteristicas/entities/caracteristica.entity';
 import { GaleriaModeloCasa } from './entities/galeriaModeloCasa.entity';
 import { CrearModeloCasaDto } from './dto/CrearModeloCasa.dto';
+import { ActualizarModeloCasaDto } from './dto/actualizarModeloCasa.dto';
 import { EstadoModelo, Moneda, TipoOperacion, TipoVivienda } from './modelo-casa.enum';
 import { ConfigService } from '@nestjs/config';
 import { S3Service } from '../s3/s3.service';
@@ -54,14 +56,26 @@ describe('ModeloCasaService', () => {
     caracteristicasID: [],
   });
 
-  let bloqueo: { findOne: jest.Mock; save: jest.Mock };
+  let bloqueo: { findOne: jest.Mock; save: jest.Mock; find: jest.Mock; insert: jest.Mock; update: jest.Mock; exists: jest.Mock; count: jest.Mock };
+  // Fila del modelo nuevo en la BD: la lee recalcularModelo y la actualizan los update, igual que en una transacción real.
+  let filaNueva: Record<string, unknown>;
+  let unidadService: UnidadService;
 
   beforeEach(() => {
     modeloRepo = mockRepo();
+    filaNueva = { id: 'nuevo-id', unidades: 0, unidadesReservadas: 0, unidadesVendidas: 0, unidadesArriendo: 0 };
     bloqueo = {
-      findOne: jest.fn(async () => modeloRepo.findOne.mock.results.at(-1)?.value),
+      findOne: jest.fn(async (_entidad: unknown, opciones?: { lock?: unknown }) => (opciones?.lock ? modeloRepo.findOne.mock.results.at(-1)?.value : filaNueva)),
       save: jest.fn((_entidad: unknown, x: object) => modeloRepo.save(x)),
+      // Para el UnidadService real: no hay unidades en el proyecto y las altas y el total se anotan.
+      find: jest.fn(async () => []),
+      insert: jest.fn(),
+      update: jest.fn(async (_entidad: unknown, _id: string, cambios: object) => { Object.assign(filaNueva, cambios); }),
+      exists: jest.fn(async () => false),
+      count: jest.fn(async () => 0),
     };
+    unidadService = new UnidadService({} as DataSource);
+    jest.spyOn(unidadService, 'arriendosDisponibles').mockResolvedValue(new Map());
     Object.assign(modeloRepo, { manager: { transaction: jest.fn((cb: (m: typeof bloqueo) => unknown) => cb(bloqueo)) } });
     proyectoRepo = mockRepo();
     caracRepo = mockRepo();
@@ -74,6 +88,7 @@ describe('ModeloCasaService', () => {
       galeriaRepo as unknown as Repository<GaleriaModeloCasa>,
       normativaRepo as unknown as Repository<NormativaProyecto>,
       s3,
+      unidadService,
     );
   });
 
@@ -161,13 +176,65 @@ describe('ModeloCasaService', () => {
     expect(creado.modelo3dUrl).toBeNull();
   });
 
-  it('crear: por defecto 1 unidad, DISPONIBLE y publicado; acepta unidades y borrador', async () => {
-    proyectoRepo.findOne.mockResolvedValue({ id: 'p1' });
-    modeloRepo.findOne.mockResolvedValue(null);
-    expect(await service.crearModeloCasa(dto())).toMatchObject({ unidades: 1, estado: 'DISPONIBLE', activo: true });
+  describe('crear: unidades individuales', () => {
+    beforeEach(() => {
+      proyectoRepo.findOne.mockResolvedValue({ id: 'p1' });
+      modeloRepo.findOne.mockResolvedValue(null);
+    });
 
-    const borrador = await service.crearModeloCasa({ ...dto(), unidades: 25, activo: false });
-    expect(borrador).toMatchObject({ unidades: 25, estado: 'DISPONIBLE', activo: false });
+    const insertadas = () => bloqueo.insert.mock.calls.flatMap(([, filas]) => filas as { numero: string; piso: number | null }[]);
+
+    it('por defecto 1 unidad, DISPONIBLE y publicado; acepta unidades y borrador', async () => {
+      expect(await service.crearModeloCasa(dto())).toMatchObject({ unidades: 1, estado: 'DISPONIBLE', activo: true });
+      expect(insertadas()).toEqual([{ modeloCasa: { id: 'nuevo-id' }, proyecto: { id: 'p1' }, numero: '1', piso: null }]);
+
+      const borrador = await service.crearModeloCasa({ ...dto(), unidades: 25, activo: false });
+      expect(borrador).toMatchObject({ unidades: 25, estado: 'DISPONIBLE', activo: false });
+    });
+
+    it('una casa con unidades: 3 guarda el modelo y crea 3 unidades en la misma transacción', async () => {
+      const creado = await service.crearModeloCasa({ ...dto(), unidades: 3 });
+
+      // El modelo y las unidades se escriben con el mismo gestor de la transacción.
+      expect(bloqueo.save).toHaveBeenCalledTimes(1);
+      expect(modeloRepo.save).toHaveBeenCalledTimes(1);
+      expect(modeloRepo.save.mock.calls[0][0]).toMatchObject({ unidades: 0, proyecto: { id: 'p1' } });
+      expect(insertadas().map((u) => u.numero)).toEqual(['1', '2', '3']);
+      expect(bloqueo.update).toHaveBeenCalledWith(ModeloCasa, 'nuevo-id', { unidades: 3 });
+      expect(bloqueo.update).toHaveBeenCalledWith(ModeloCasa, 'nuevo-id', { estado: 'DISPONIBLE' });
+      expect(creado).toMatchObject({ id: 'nuevo-id', unidades: 3, estado: 'DISPONIBLE' });
+    });
+
+    it('un departamento de los pisos 1 a 10 con terminación "01" deja unidades = 10', async () => {
+      const creado = await service.crearModeloCasa({
+        ...dto(), tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, pisoDesde: 1, pisoHasta: 10, terminacion: '01',
+      });
+
+      expect(insertadas().map((u) => [u.numero, u.piso])).toEqual([
+        ['101', 1], ['201', 2], ['301', 3], ['401', 4], ['501', 5], ['601', 6], ['701', 7], ['801', 8], ['901', 9], ['1001', 10],
+      ]);
+      expect(creado.unidades).toBe(10);
+    });
+
+    it.each([
+      ['un departamento sin rango', { tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined }],
+      ['un departamento solo con cantidad', { tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, unidades: 4 }],
+      ['un departamento con rango incompleto', { tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, pisoDesde: 1, pisoHasta: 3 }],
+      ['un departamento con rango al revés', { tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, pisoDesde: 5, pisoHasta: 2, terminacion: '01' }],
+      ['un departamento con cantidad y rango', { tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, unidades: 4, pisoDesde: 1, pisoHasta: 3, terminacion: '01' }],
+      ['una casa con rango de pisos', { pisoDesde: 1, pisoHasta: 3, terminacion: '01' }],
+    ])('400 y sin guardar nada con %s', async (_caso, cambio) => {
+      await expect(service.crearModeloCasa({ ...dto(), ...cambio })).rejects.toBeInstanceOf(BadRequestException);
+      expect(modeloRepo.save).not.toHaveBeenCalled();
+      expect(bloqueo.insert).not.toHaveBeenCalled();
+    });
+
+    it('null en los campos del rango cuenta como ausente', async () => {
+      const creado = await service.crearModeloCasa({
+        ...dto(), unidades: 2, pisoDesde: null, pisoHasta: null, terminacion: null,
+      } as unknown as CrearModeloCasaDto);
+      expect(creado.unidades).toBe(2);
+    });
   });
 
   describe('normativa: máximo construido (confirmarExceso)', () => {
@@ -202,7 +269,7 @@ describe('ModeloCasaService', () => {
 
     it('no bloquea un departamento ni una casa sin terreno válido', async () => {
       conCoeficiente(0.01);
-      await service.crearModeloCasa({ ...dto(), tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: null });
+      await service.crearModeloCasa({ ...dto(), tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: null, pisoDesde: 1, pisoHasta: 2, terminacion: '01' });
       expect(modeloRepo.save).toHaveBeenCalledTimes(1);
     });
 
@@ -232,7 +299,7 @@ describe('ModeloCasaService', () => {
     });
 
     it('un departamento se crea sin terreno', async () => {
-      const creado = await service.crearModeloCasa({ ...dto(), tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, gastosComunes: 85000 });
+      const creado = await service.crearModeloCasa({ ...dto(), tipoVivienda: TipoVivienda.DEPARTAMENTO, superficieTerreno: undefined, gastosComunes: 85000, pisoDesde: 1, pisoHasta: 2, terminacion: '01' });
       expect(creado).toMatchObject({ tipoVivienda: 'DEPARTAMENTO', superficieTerreno: null, gastosComunes: 85000 });
     });
 
@@ -278,23 +345,9 @@ describe('ModeloCasaService', () => {
     });
 
     describe('unidades', () => {
-      const ocupado = () => ({ ...existente(), unidades: 5, unidadesReservadas: 2, unidadesVendidas: 1, estado: 'DISPONIBLE' });
-
-      it('400 si baja por debajo de lo reservado o vendido, sin guardar', async () => {
-        modeloRepo.findOne.mockResolvedValue(ocupado());
-        await expect(service.actualizarModeloCasa('m1', { unidades: 2 }))
-          .rejects.toThrow(new BadRequestException('No puedes dejar menos de 3 unidades: hay 3 reservadas o vendidas.'));
-        expect(modeloRepo.save).not.toHaveBeenCalled();
-      });
-
-      it('igual a lo ocupado se permite y deja el modelo RESERVADO', async () => {
-        modeloRepo.findOne.mockResolvedValue(ocupado());
-        expect(await service.actualizarModeloCasa('m1', { unidades: 3 })).toMatchObject({ unidades: 3, estado: 'RESERVADO' });
-      });
-
-      it('una reserva confirmada durante la edición no se pisa: usa los contadores leídos con la fila bloqueada', async () => {
+      it('una reserva confirmada durante la edición no se pisa: usa los contadores y el estado de la fila bloqueada', async () => {
         modeloRepo.findOne.mockResolvedValue({ ...existente(), unidades: 3, unidadesReservadas: 0, unidadesVendidas: 0, estado: 'DISPONIBLE' });
-        bloqueo.findOne.mockResolvedValue({ id: 'm1', unidadesReservadas: 3, unidadesVendidas: 0 });
+        bloqueo.findOne.mockResolvedValue({ id: 'm1', unidades: 3, unidadesReservadas: 3, unidadesVendidas: 0, unidadesArriendo: 0, estado: 'RESERVADO' });
 
         const r = await service.actualizarModeloCasa('m1', { precio: 4000 });
 
@@ -304,17 +357,68 @@ describe('ModeloCasaService', () => {
         expect(r).toMatchObject({ precio: 4000, unidadesReservadas: 3, estado: 'RESERVADO' });
       });
 
-      it('valida las unidades contra los contadores frescos, no los leídos al inicio', async () => {
-        modeloRepo.findOne.mockResolvedValue({ ...existente(), unidades: 3, unidadesReservadas: 0, unidadesVendidas: 0 });
-        bloqueo.findOne.mockResolvedValue({ id: 'm1', unidadesReservadas: 2, unidadesVendidas: 0 });
-        await expect(service.actualizarModeloCasa('m1', { unidades: 1 }))
-          .rejects.toThrow(new BadRequestException('No puedes dejar menos de 2 unidades: hay 2 reservadas o vendidas.'));
+      it('unas unidades agregadas durante la edición no se pisan: usa el total de la fila bloqueada', async () => {
+        modeloRepo.findOne.mockResolvedValue({ ...existente(), unidades: 3, unidadesReservadas: 3, unidadesVendidas: 0, estado: 'RESERVADO' });
+        bloqueo.findOne.mockResolvedValue({ id: 'm1', unidades: 5, unidadesReservadas: 3, unidadesVendidas: 0, unidadesArriendo: 0, estado: 'DISPONIBLE' });
+
+        const r = await service.actualizarModeloCasa('m1', { precio: 4000 });
+
+        expect(r).toMatchObject({ unidades: 5, estado: 'DISPONIBLE' });
+      });
+
+      it('las casas en arriendo y el estado se toman de la fila bloqueada, sin recalcular con datos viejos', async () => {
+        modeloRepo.findOne.mockResolvedValue({ ...existente(), unidades: 3, unidadesReservadas: 0, unidadesVendidas: 3, unidadesArriendo: 0, estado: 'VENDIDO' });
+        // Mientras se editaba, una casa devuelta quedó disponible para arrendar: el estado vigente es DISPONIBLE.
+        bloqueo.findOne.mockResolvedValue({ id: 'm1', unidades: 3, unidadesReservadas: 0, unidadesVendidas: 2, unidadesArriendo: 1, estado: 'DISPONIBLE' });
+
+        const r = await service.actualizarModeloCasa('m1', { precio: 4000 });
+
+        expect(r).toMatchObject({ unidadesArriendo: 1, estado: 'DISPONIBLE' });
+        expect(bloqueo.save).toHaveBeenCalledWith(ModeloCasa, expect.objectContaining({ unidadesArriendo: 1, estado: 'DISPONIBLE' }));
+      });
+
+      it('el total no se edita aquí: el DTO de edición descarta unidades, pisoDesde, pisoHasta y terminacion', async () => {
+        const pipe = new ValidationPipe({ whitelist: true, transform: true });
+        const dtoEdicion = await pipe.transform(
+          { precio: 4000, unidades: 9, pisoDesde: 1, pisoHasta: 2, terminacion: '01' },
+          { type: 'body', metatype: ActualizarModeloCasaDto },
+        );
+        expect(dtoEdicion).toEqual({ precio: 4000 });
+      });
+    });
+
+    describe('cambio de proyecto', () => {
+      const otroProyecto = '22222222-2222-4222-8222-222222222222';
+
+      it('mueve las unidades con el gestor de la transacción, antes de guardar el modelo', async () => {
+        modeloRepo.findOne.mockResolvedValue(existente());
+        proyectoRepo.findOne.mockResolvedValue({ id: otroProyecto });
+        const mover = jest.spyOn(unidadService, 'moverDeProyecto').mockResolvedValue();
+
+        const r = await service.actualizarModeloCasa('m1', { id_proyecto: otroProyecto });
+
+        expect(mover).toHaveBeenCalledWith(bloqueo, 'm1', otroProyecto);
+        expect(mover.mock.invocationCallOrder[0]).toBeLessThan(bloqueo.save.mock.invocationCallOrder[0]);
+        expect(r.proyecto).toEqual({ id: otroProyecto });
+      });
+
+      it('si moverDeProyecto rechaza (409), no guarda el modelo', async () => {
+        modeloRepo.findOne.mockResolvedValue(existente());
+        proyectoRepo.findOne.mockResolvedValue({ id: otroProyecto });
+        jest.spyOn(unidadService, 'moverDeProyecto').mockRejectedValue(new ConflictException('El número 7 ya existe en el proyecto nuevo'));
+
+        await expect(service.actualizarModeloCasa('m1', { id_proyecto: otroProyecto })).rejects.toBeInstanceOf(ConflictException);
         expect(modeloRepo.save).not.toHaveBeenCalled();
       });
 
-      it('subir unidades de un modelo agotado lo vuelve DISPONIBLE', async () => {
-        modeloRepo.findOne.mockResolvedValue({ ...ocupado(), unidades: 3, estado: 'RESERVADO' });
-        expect(await service.actualizarModeloCasa('m1', { unidades: 4 })).toMatchObject({ estado: 'DISPONIBLE' });
+      it('si el proyecto no cambia no mueve unidades', async () => {
+        modeloRepo.findOne.mockResolvedValue(existente());
+        proyectoRepo.findOne.mockResolvedValue({ id: 'p1' });
+        const mover = jest.spyOn(unidadService, 'moverDeProyecto').mockResolvedValue();
+
+        await service.actualizarModeloCasa('m1', { id_proyecto: '11111111-1111-4111-8111-111111111111' });
+
+        expect(mover).not.toHaveBeenCalled();
       });
     });
 
@@ -395,7 +499,7 @@ describe('ModeloCasaService', () => {
   describe('duplicarModeloCasa', () => {
     const original = () => ({
       id: 'm1', creadoEn: new Date(), nombreModelo: 'Casa A', precio: 3500, activo: true, estado: EstadoModelo.VENDIDO,
-      unidades: 5, unidadesReservadas: 2, unidadesVendidas: 3,
+      unidades: 5, unidadesReservadas: 2, unidadesVendidas: 3, unidadesArriendo: 1,
       proyecto: { id: 'p1' }, caracteristicas: [{ id: 7 }], imgPrincipal: IMG,
       fotos: [{ id: 'f1', urlImagen: 'https://x/1.jpg', orden: 0 }, { id: 'f2', urlImagen: 'https://x/2.jpg', orden: 1 }],
     });
@@ -410,11 +514,13 @@ describe('ModeloCasaService', () => {
       expect(modeloRepo.save).toHaveBeenCalledTimes(1);
       expect(galeriaRepo.save).not.toHaveBeenCalled();
       const guardado = modeloRepo.save.mock.calls[0][0];
+      // Se guarda sin unidades y luego se crean las suyas con el mismo gestor.
       expect(guardado).toMatchObject({
         nombreModelo: 'Casa B', precio: 3500, activo: false, estado: EstadoModelo.DISPONIBLE,
-        unidades: 5, unidadesReservadas: 0, unidadesVendidas: 0,
+        unidades: 0, unidadesReservadas: 0, unidadesVendidas: 0, unidadesArriendo: 0,
         proyecto: { id: 'p1' }, caracteristicas: [{ id: 7 }], imgPrincipal: IMG,
       });
+      expect(copia).toMatchObject({ unidades: 5, estado: EstadoModelo.DISPONIBLE });
       expect(guardado.id).toBeUndefined();
       expect(guardado.creadoEn).toBeUndefined();
       expect(guardado.fotos).toEqual([
@@ -423,6 +529,27 @@ describe('ModeloCasaService', () => {
       ]);
       expect(guardado.fotos[0].id).toBeUndefined();
       expect(copia.fotos).toHaveLength(2);
+    });
+
+    it('la copia recibe la misma cantidad de unidades, con los siguientes números libres del proyecto y piso null', async () => {
+      modeloRepo.findOne.mockResolvedValueOnce({ ...original(), unidades: 3 }).mockResolvedValueOnce(null);
+      bloqueo.find.mockResolvedValue([{ numero: '1' }, { numero: '2' }, { numero: '3' }, { numero: 'A-12' }]);
+
+      await service.duplicarModeloCasa('m1', 'Casa B');
+
+      expect(bloqueo.insert).toHaveBeenCalledWith(expect.anything(), [
+        { modeloCasa: { id: 'nuevo-id' }, proyecto: { id: 'p1' }, numero: '4', piso: null },
+        { modeloCasa: { id: 'nuevo-id' }, proyecto: { id: 'p1' }, numero: '5', piso: null },
+        { modeloCasa: { id: 'nuevo-id' }, proyecto: { id: 'p1' }, numero: '6', piso: null },
+      ]);
+      expect(bloqueo.update).toHaveBeenCalledWith(ModeloCasa, 'nuevo-id', { unidades: 3 });
+      expect(bloqueo.update).toHaveBeenCalledWith(ModeloCasa, 'nuevo-id', { estado: 'DISPONIBLE' });
+    });
+
+    it('si el original no tiene unidades, la copia tampoco y no inserta nada', async () => {
+      modeloRepo.findOne.mockResolvedValueOnce({ ...original(), unidades: 0 }).mockResolvedValueOnce(null);
+      expect(await service.duplicarModeloCasa('m1', 'Casa B')).toMatchObject({ unidades: 0 });
+      expect(bloqueo.insert).not.toHaveBeenCalled();
     });
 
     it('409 sin guardar nada si el nombre ya lo usa otro modelo (no inventa sufijos)', async () => {
@@ -479,7 +606,11 @@ describe('ModeloCasaService', () => {
     const where = () => modeloRepo.find.mock.calls[0][0].where;
     const order = () => modeloRepo.find.mock.calls[0][0].order;
 
-    beforeEach(() => modeloRepo.find.mockResolvedValue([]));
+    beforeEach(() => {
+      modeloRepo.find.mockResolvedValue([]);
+      // Consulta previa de "Arrendar": las casas DISPONIBLE de modelos de venta.
+      Object.assign((modeloRepo as unknown as { manager: object }).manager, { find: jest.fn(async () => []) });
+    });
 
     it('sin filtros: solo activos, con proyecto activo, por nombre', async () => {
       await service.mostrarModelosCasa();
@@ -530,6 +661,110 @@ describe('ModeloCasaService', () => {
     ] as const)('orden %s', async (orden, esperado) => {
       await service.mostrarModelosCasa({ orden });
       expect(order()).toEqual({ ...esperado, fotos: { orden: 'ASC' } });
+    });
+
+    describe('casas en arriendo', () => {
+      const unidadesFind = () => (modeloRepo as unknown as { manager: { find: jest.Mock } }).manager.find;
+      const conCasas = (...casas: { modelo: string; renta: number }[]) =>
+        unidadesFind().mockResolvedValue(casas.map(({ modelo, renta }) => ({ id: `u-${modelo}-${renta}`, renta, modeloCasa: { id: modelo } })));
+      const modelo = (id: string, tipoOperacion: string, precio: number) => ({ id, tipoOperacion, precio, moneda: 'CLP' });
+
+      it('"Arrendar" sin casas de venta en arriendo: la consulta es la de siempre, un solo where', async () => {
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO });
+        expect(where()).toEqual({ activo: true, proyecto: { activo: true }, tipoOperacion: 'ARRIENDO' });
+      });
+
+      it('"Arrendar" suma los modelos de venta con una casa DISPONIBLE: OR entre la rama ARRIENDO y la rama de venta por ids', async () => {
+        conCasas({ modelo: 'v1', renta: 450000 }, { modelo: 'v1', renta: 500000 }, { modelo: 'v2', renta: 300000 });
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, moneda: Moneda.CLP, precioMax: 600000, dormitorios: 3, id_proyecto: 'p1' });
+        const [rama, venta] = where();
+        const comun = { activo: true, proyecto: { id: 'p1', activo: true } };
+        expect(rama).toMatchObject({ ...comun, tipoOperacion: 'ARRIENDO', moneda: 'CLP' });
+        expect(rama.precio).toMatchObject({ type: 'lessThanOrEqual', value: 600000 });
+        expect(venta).toMatchObject({ ...comun, tipoOperacion: 'VENTA' });
+        expect(venta.dormitorios).toMatchObject({ type: 'moreThanOrEqual', value: 3 });
+        expect(venta.id.value).toEqual(['v1', 'v2']);
+        // La rama de venta no filtra por moneda ni por precio: eso lo resolvió la consulta de casas.
+        expect(venta.moneda).toBeUndefined();
+        expect(venta.precio).toBeUndefined();
+      });
+
+      it('la consulta de casas pide solo DISPONIBLE, dentro del rango de renta y con los mismos filtros del modelo', async () => {
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, precioMin: 100000, precioMax: 500000, mascotas: true });
+        expect(unidadesFind()).toHaveBeenCalledTimes(1);
+        const { where: donde } = unidadesFind().mock.calls[0][1];
+        expect(donde.arriendo).toBe('DISPONIBLE');
+        expect(donde.renta).toMatchObject({ type: 'between', value: [100000, 500000] });
+        expect(donde.modeloCasa).toMatchObject({ activo: true, proyecto: { activo: true }, tipoOperacion: 'VENTA', mascotas: true });
+      });
+
+      it('con precioMax solo cuenta la renta que cabe: 450000 entra con 500000 y la consulta pide 400000 para el otro caso', async () => {
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, precioMax: 500000 });
+        expect(unidadesFind().mock.calls[0][1].where.renta).toMatchObject({ type: 'lessThanOrEqual', value: 500000 });
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, precioMax: 400000 });
+        expect(unidadesFind().mock.calls[1][1].where.renta).toMatchObject({ type: 'lessThanOrEqual', value: 400000 });
+      });
+
+      it('sin filtro de precio la consulta de casas no limita la renta', async () => {
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO });
+        expect(unidadesFind().mock.calls[0][1].where.renta).toBeUndefined();
+      });
+
+      it('con moneda=UF no entra ningún modelo de venta: ni consulta las casas (rentas en pesos)', async () => {
+        await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, moneda: Moneda.UF, precioMax: 20 });
+        expect(unidadesFind()).not.toHaveBeenCalled();
+        expect(where()).toMatchObject({ tipoOperacion: 'ARRIENDO', moneda: 'UF' });
+        expect(Array.isArray(where())).toBe(false);
+      });
+
+      it.each([[undefined], [TipoOperacion.VENTA]])('tipoOperacion=%s no consulta las casas ni cambia el where', async (tipoOperacion) => {
+        await service.mostrarModelosCasa({ tipoOperacion, precioMax: 500000 });
+        expect(unidadesFind()).not.toHaveBeenCalled();
+        expect(Array.isArray(where())).toBe(false);
+      });
+
+      it('orden por precio: los de venta valen su renta más baja, entre los de arriendo', async () => {
+        conCasas({ modelo: 'v1', renta: 700000 }, { modelo: 'v1', renta: 450000 });
+        modeloRepo.find.mockResolvedValue([modelo('a1', 'ARRIENDO', 600000), modelo('v1', 'VENTA', 3500), modelo('a2', 'ARRIENDO', 300000)]);
+        const asc = await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, orden: 'precio_asc' });
+        expect(asc.map((m) => m.id)).toEqual(['a2', 'v1', 'a1']);
+        const desc = await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, orden: 'precio_desc' });
+        expect(desc.map((m) => m.id)).toEqual(['a1', 'v1', 'a2']);
+      });
+
+      it('los otros órdenes no se tocan en memoria', async () => {
+        conCasas({ modelo: 'v1', renta: 450000 });
+        modeloRepo.find.mockResolvedValue([modelo('a1', 'ARRIENDO', 600000), modelo('v1', 'VENTA', 3500)]);
+        const lista = await service.mostrarModelosCasa({ tipoOperacion: TipoOperacion.ARRIENDO, orden: 'recientes' });
+        expect(lista.map((m) => m.id)).toEqual(['a1', 'v1']);
+      });
+    });
+
+    describe('arriendos de la respuesta pública', () => {
+      const casas = [{ id: 'u1', numero: '9', renta: 450000 }];
+
+      it('cada modelo trae sus casas DISPONIBLE, pedidas todas juntas, y [] si no tiene', async () => {
+        const pedir = jest.spyOn(unidadService, 'arriendosDisponibles').mockResolvedValue(new Map([['m1', casas]]));
+        modeloRepo.find.mockResolvedValue([{ id: 'm1', nombreModelo: 'Roble' }, { id: 'm2', nombreModelo: 'Pino' }]);
+        const lista = await service.mostrarModelosCasa();
+        expect(pedir).toHaveBeenCalledTimes(1);
+        expect(pedir).toHaveBeenCalledWith(['m1', 'm2']);
+        expect(lista).toMatchObject([{ id: 'm1', arriendos: casas }, { id: 'm2', arriendos: [] }]);
+      });
+
+      it('la ficha del modelo también', async () => {
+        const pedir = jest.spyOn(unidadService, 'arriendosDisponibles').mockResolvedValue(new Map([['m1', casas]]));
+        modeloRepo.findOne.mockResolvedValue({ id: 'm1', nombreModelo: 'Roble' });
+        await expect(service.obtenerModeloByID('m1')).resolves.toMatchObject({ id: 'm1', arriendos: casas });
+        expect(pedir).toHaveBeenCalledWith(['m1']);
+      });
+
+      it('un modelo inexistente sigue siendo 404 y no consulta casas', async () => {
+        const pedir = jest.spyOn(unidadService, 'arriendosDisponibles');
+        modeloRepo.findOne.mockResolvedValue(null);
+        await expect(service.obtenerModeloByID('x')).rejects.toBeInstanceOf(NotFoundException);
+        expect(pedir).not.toHaveBeenCalled();
+      });
     });
   });
 

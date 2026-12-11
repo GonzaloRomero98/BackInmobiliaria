@@ -1,4 +1,4 @@
-import { ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Max, MaxLength, Min } from "class-validator";
+import { ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Matches, Max, MaxLength, Min } from "class-validator";
 import { Moneda, SUBSIDIOS, TipoOperacion, TipoVivienda } from "../modelo-casa.enum";
 import { UrlHttps } from "../../s3/s3.archivos";
 
@@ -89,6 +89,25 @@ export class CrearModeloCasaDto{
     @Min(1)
     @Max(9999)
     unidades?:number;
+
+    // Solo departamentos: los números salen de los pisos y la terminación (ej. 1 a 10 con "01" da 101, 201... 1001).
+    // Mismas reglas que AgregarUnidadesDto; el cruce con tipoVivienda se revisa en el servicio.
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(200)
+    pisoDesde?:number;
+
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(200)
+    pisoHasta?:number;
+
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9A-Za-z]{1,3}$/, {message:'La terminación debe tener de 1 a 3 letras o dígitos'})
+    terminacion?:string;
 
     @IsOptional()
     @IsBoolean()

@@ -16,6 +16,8 @@ describe('DescartarSolicitudDto', () => {
 
   it.each([
     ['motivo inválido', { motivo: 'CARO' }, ['motivo']],
+    // Ese motivo solo lo pone la devolución por no pago.
+    ['el motivo DEVUELTA', { motivo: 'DEVUELTA' }, ['motivo']],
     ['sin motivo', {}, ['motivo']],
     ['OTRO sin detalle', { motivo: 'OTRO' }, ['detalle']],
     ['OTRO con solo espacios', { motivo: 'OTRO', detalle: '   ' }, ['detalle']],

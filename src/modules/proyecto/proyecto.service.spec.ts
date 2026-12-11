@@ -85,13 +85,24 @@ describe('ProyectoService', () => {
         .resolves.toMatchObject({ esStripCenter: false, planoUrl: null });
     });
 
-    it('strip center con etapa, entrega o sala -> 400; proyecto de viviendas con plano -> 400; sin guardar', async () => {
+    it('strip center con etapa, entrega o sala -> 400, sin guardar', async () => {
       for (const extra of [{ etapa: EtapaProyecto.EN_VERDE }, { fechaEntrega: '2027-01-01' }, { salaDireccion: 'Sala' }, { salaLatitud: -35 }]) {
         await expect(service.crearProyecto({ nombre: 'S', id_ciudad: 3, imagenPortada: PORTADA, esStripCenter: true, ...extra }))
           .rejects.toBeInstanceOf(BadRequestException);
       }
+      expect(proyectoRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('un proyecto de viviendas acepta la imagen del loteo en planoUrl', async () => {
       await expect(service.crearProyecto({ nombre: 'P', id_ciudad: 3, imagenPortada: PORTADA, planoUrl: PLANO }))
+        .resolves.toMatchObject({ esStripCenter: false, planoUrl: PLANO });
+    });
+
+    it('el plano de un proyecto de viviendas también debe estar en la carpeta "proyectos"', async () => {
+      await expect(service.crearProyecto({ nombre: 'P', id_ciudad: 3, imagenPortada: PORTADA, planoUrl: 'https://evil.cl/p.png' }))
         .rejects.toBeInstanceOf(BadRequestException);
+      proyectoRepo.findOne.mockResolvedValue({ id: 'p1', nombre: 'P', latitud: null, longitud: null, esStripCenter: false, planoUrl: null });
+      await expect(service.actualizarProyecto('p1', { planoUrl: 'https://evil.cl/p.png' })).rejects.toBeInstanceOf(BadRequestException);
       expect(proyectoRepo.save).not.toHaveBeenCalled();
     });
 
@@ -105,8 +116,13 @@ describe('ProyectoService', () => {
       proyectoRepo.findOne.mockResolvedValue(strip);
       await expect(service.actualizarProyecto('p1', { planoUrl: PLANO, etapa: null, fechaEntrega: null })).resolves.toMatchObject({ planoUrl: PLANO });
       await expect(service.actualizarProyecto('p1', { salaTelefono: '+56912345678' })).rejects.toBeInstanceOf(BadRequestException);
-      proyectoRepo.findOne.mockResolvedValue({ ...strip, esStripCenter: false });
-      await expect(service.actualizarProyecto('p1', { planoUrl: PLANO })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('editar: un proyecto de viviendas cambia y quita la imagen del loteo', async () => {
+      const viviendas = { id: 'p1', nombre: 'P', latitud: null, longitud: null, esStripCenter: false, planoUrl: null };
+      proyectoRepo.findOne.mockResolvedValue(viviendas);
+      await expect(service.actualizarProyecto('p1', { planoUrl: PLANO })).resolves.toMatchObject({ planoUrl: PLANO });
+      await expect(service.actualizarProyecto('p1', { planoUrl: null })).resolves.toMatchObject({ planoUrl: null });
     });
   });
 

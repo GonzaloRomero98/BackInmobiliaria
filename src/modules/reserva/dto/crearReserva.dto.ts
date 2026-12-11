@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
+import { IsBoolean, IsOptional, IsUUID } from "class-validator";
 import { RutChileno } from "../rut";
 
 export class CrearReservaDto{
@@ -8,8 +8,10 @@ export class CrearReservaDto{
     @RutChileno()
     rut:string;
 
+    @IsUUID()
+    id_unidad:string;
+
     @IsOptional()
-    @IsString()
-    @MaxLength(50)
-    lote?:string;
+    @IsBoolean()
+    otroModelo?:boolean;
 }

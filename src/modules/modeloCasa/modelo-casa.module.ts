@@ -9,9 +9,10 @@ import { Caracteristica } from "../caracteristicas/entities/caracteristica.entit
 import { GaleriaModeloCasa } from "./entities/galeriaModeloCasa.entity";
 import { S3Module } from "../s3/s3.module";
 import { NormativaProyecto } from "../proyecto/entities/normativaProyecto.entity";
+import { UnidadModule } from "../unidad/unidad.module";
 
 @Module({
-    imports:[TypeOrmModule.forFeature([ModeloCasa, Proyecto, Caracteristica, GaleriaModeloCasa, NormativaProyecto]), AuthModule, S3Module],
+    imports:[TypeOrmModule.forFeature([ModeloCasa, Proyecto, Caracteristica, GaleriaModeloCasa, NormativaProyecto]), AuthModule, S3Module, UnidadModule],
     controllers:[ModeloCasaController],
     providers:[ModeloCasaService],
 })

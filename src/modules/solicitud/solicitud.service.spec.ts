@@ -6,6 +6,7 @@ import { Solicitud } from './entities/solicitud.entity';
 import { ModeloCasa } from '../modeloCasa/entities/modeloCasa.entity';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Reserva } from '../reserva/entities/reserva.entity';
+import { EstadoReserva } from '../reserva/reserva.enum';
 import { NotaSolicitud } from './entities/notaSolicitud.entity';
 import { Cotizacion } from './entities/cotizacion.entity';
 import { CorreoService, nombreParaSaludo } from '../correo/correo.service';
@@ -221,6 +222,82 @@ describe('SolicitudService', () => {
     });
   });
 
+  describe('consultas de arriendo por una casa (id_unidad)', () => {
+    const ID_UNIDAD = '22222222-2222-4222-8222-222222222222';
+    const conUnidad = { ...dto, id_unidad: ID_UNIDAD };
+    const casa = (cambios: object = {}) => ({ id: ID_UNIDAD, numero: '9', arriendo: 'DISPONIBLE', renta: 450000, modeloCasa: { id: 'm1' }, ...cambios });
+    let unidadFindOne: jest.Mock;
+
+    beforeEach(() => {
+      modeloRepo.findOne.mockResolvedValue({ id: 'm1', proyecto: { salaDireccion: '1 Sur 100, Talca' } });
+      unidadFindOne = jest.fn(async () => casa());
+      Object.assign((solicitudRepo as unknown as { manager: object }).manager, { findOne: unidadFindOne });
+    });
+
+    it('guarda la consulta con la casa y sigue como cualquier solicitud web', async () => {
+      const s = await service.crearSolicitud(conUnidad);
+      expect(s.unidad).toMatchObject({ id: ID_UNIDAD, numero: '9' });
+      expect(s).toMatchObject({ origen: 'WEB', contactado: false });
+      expect(unidadFindOne).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ where: { id: ID_UNIDAD }, relations: { modeloCasa: true } }));
+    });
+
+    it('una solicitud sin id_unidad queda con unidad null y no consulta unidades', async () => {
+      const s = await service.crearSolicitud(dto);
+      expect(s.unidad).toBeNull();
+      expect(unidadFindOne).not.toHaveBeenCalled();
+    });
+
+    it('con visita se acepta como cualquier consulta del modelo', async () => {
+      const visita = new Date(Date.now() + 3 * 86_400_000).toISOString();
+      const s = await service.crearSolicitud({ ...conUnidad, visitaPreferida: visita });
+      expect(s.unidad).toMatchObject({ id: ID_UNIDAD });
+      expect(s.visitaPreferida).toEqual(new Date(visita));
+    });
+
+    it('desde el panel también se guarda la casa', async () => {
+      const { aceptaPrivacidad: _a, ...datos } = conUnidad;
+      const s = await service.crearDesdePanel({ ...datos, origen: 'TELEFONO' as never, clienteInformado: true });
+      expect(s).toMatchObject({ unidad: { id: ID_UNIDAD }, contactado: true });
+    });
+
+    it('una casa de otro modelo -> 400 "Esa casa no es de este modelo" sin guardar', async () => {
+      unidadFindOne.mockResolvedValue(casa({ modeloCasa: { id: 'otro' } }));
+      await expect(service.crearSolicitud(conUnidad)).rejects.toThrow(new BadRequestException('Esa casa no es de este modelo'));
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([['ya arrendada', 'ARRENDADA'], ['que no está en arriendo', null]])('una casa %s -> 409 "Esa casa ya fue arrendada" sin guardar', async (_caso, arriendo) => {
+      unidadFindOne.mockResolvedValue(casa({ arriendo }));
+      await expect(service.crearSolicitud(conUnidad)).rejects.toThrow(new ConflictException('Esa casa ya fue arrendada'));
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('una casa que no existe -> 404 sin guardar', async () => {
+      unidadFindOne.mockResolvedValue(null);
+      await expect(service.crearSolicitud(conUnidad)).rejects.toBeInstanceOf(NotFoundException);
+      expect(solicitudRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('cotizar una solicitud con casa -> 400 "Las casas en arriendo no se cotizan" sin guardar', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { id: 'm1', tipoOperacion: 'VENTA' }, unidad: casa() });
+      await expect(service.emitirCotizacion('s1', { pie: 20, tasa: 4.5, plazo: 25, validez: 15 }, 'u1'))
+        .rejects.toThrow(new BadRequestException('Las casas en arriendo no se cotizan'));
+      expect(cotizacionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('cotizar, la bandeja, el CSV y la ficha cargan la casa', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { id: 'm1', tipoOperacion: 'VENTA', precio: 3500 } });
+      await service.emitirCotizacion('s1', { pie: 20, tasa: 4.5, plazo: 25, validez: 15 }, 'u1');
+      await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
+      await service.mostrarSolicitudes();
+      await service.obtenerSolicitud('s1');
+      expect(solicitudRepo.findOne.mock.calls[0][0].relations).toMatchObject({ unidad: true });
+      expect(solicitudRepo.findAndCount.mock.calls[0][0].relations).toMatchObject({ unidad: true });
+      expect(solicitudRepo.find.mock.calls[0][0].relations).toMatchObject({ unidad: true });
+      expect(solicitudRepo.findOne.mock.calls[1][0].relations).toMatchObject({ unidad: true });
+    });
+  });
+
   it('marcarContactado pone contactado=true', async () => {
     solicitudRepo.findOne.mockResolvedValue({ id: 's1', contactado: false });
     const s = await service.marcarContactado('s1');
@@ -376,6 +453,13 @@ describe('SolicitudService', () => {
       expect(JSON.stringify(id)).toContain('s8');
     });
 
+    it('también conserva las solicitudes con una venta devuelta por no pago (es el registro de la venta)', async () => {
+      await service.eliminarVencidas();
+      const estados = (reservaRepo.find.mock.calls[0][0].where.estado as FindOperator<string[]>).value;
+      expect(estados).toEqual(expect.arrayContaining([EstadoReserva.RESERVADA, EstadoReserva.VENDIDA, EstadoReserva.DEVUELTA]));
+      expect(estados).not.toContain(EstadoReserva.ANULADA);
+    });
+
     it('sin reservas activas no filtra por id', async () => {
       await service.eliminarVencidas();
       expect(condicion().id).toBeUndefined();
@@ -397,14 +481,24 @@ describe('SolicitudService', () => {
       await expect(service.eliminarPorCorreo('J@P.cl')).rejects.toThrow(new ConflictException(MENSAJE));
     });
 
-    it('la bandeja, el CSV y el detalle traen las reservas', async () => {
+    // La devuelta no se borra: queda sujeta al FK, así que el borrado manual y el de la supresión fallan con 409.
+    it('el borrado manual y por correo solo borran antes las reservas anuladas, nunca una devuelta', async () => {
+      await service.eliminarSolicitud('s1');
+      await service.eliminarPorCorreo('j@p.cl');
+      expect(qbReserva.where).toHaveBeenCalledTimes(2);
+      for (const [, parametros] of qbReserva.where.mock.calls) {
+        expect(parametros).toEqual({ ids: ['s1', 's2'], anulada: EstadoReserva.ANULADA });
+      }
+    });
+
+    it('la bandeja, el CSV y el detalle traen las reservas con su unidad (para el número de lote)', async () => {
       solicitudRepo.findOne.mockResolvedValue({ id: 's1' });
       await service.listarSolicitudes({ pagina: 1, limite: 20, filtro: 'todas' });
       await service.mostrarSolicitudes();
       await service.obtenerSolicitud('s1');
-      expect(solicitudRepo.findAndCount.mock.calls[0][0].relations).toMatchObject({ reservas: true });
-      expect(solicitudRepo.find.mock.calls[0][0].relations).toMatchObject({ reservas: true });
-      expect(solicitudRepo.findOne.mock.calls[0][0].relations).toMatchObject({ reservas: true });
+      expect(solicitudRepo.findAndCount.mock.calls[0][0].relations).toMatchObject({ reservas: { unidad: true } });
+      expect(solicitudRepo.find.mock.calls[0][0].relations).toMatchObject({ reservas: { unidad: true } });
+      expect(solicitudRepo.findOne.mock.calls[0][0].relations).toMatchObject({ reservas: { unidad: true } });
     });
   });
 
@@ -569,6 +663,16 @@ describe('SolicitudService', () => {
       for (const repo of [notaRepo, cotizacionRepo]) {
         expect(repo.find.mock.calls[0][0].select.usuario).toEqual({ id: true, nombre: true });
       }
+    });
+
+    it('las notas traen solo el id de la solicitud relacionada, para el enlace "Ver solicitud"', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1' });
+      notaRepo.find.mockResolvedValue([]);
+      cotizacionRepo.find.mockResolvedValue([]);
+      await service.obtenerSolicitud('s1');
+      const pedido = notaRepo.find.mock.calls[0][0];
+      expect(pedido.relations.solicitudRelacionada).toBe(true);
+      expect(pedido.select.solicitudRelacionada).toEqual({ id: true });
     });
   });
 

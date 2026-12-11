@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ModeloCasa } from "./entities/modeloCasa.entity";
-import { Between, FindOptionsOrder, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual, Raw, Repository } from "typeorm";
+import { Between, FindOperator, FindOptionsOrder, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual, Raw, Repository } from "typeorm";
 import { Proyecto } from "../proyecto/entities/proyecto.entity";
 import { CrearModeloCasaDto } from "./dto/CrearModeloCasa.dto";
 import { Caracteristica } from "../caracteristicas/entities/caracteristica.entity";
@@ -9,11 +9,14 @@ import { GaleriaModeloCasa } from "./entities/galeriaModeloCasa.entity";
 import { AgregarFotoDto } from "./dto/agregarFoto.dto";
 import { ActualizarModeloCasaDto } from "./dto/actualizarModeloCasa.dto";
 import { FiltrosModeloCasaDto, OrdenModelo } from "./dto/filtrosModeloCasa.dto";
-import { calcularEstado, EstadoModelo, TipoVivienda } from "./modelo-casa.enum";
+import { EstadoModelo, Moneda, TipoOperacion, TipoVivienda } from "./modelo-casa.enum";
+import { Unidad } from "../unidad/entities/unidad.entity";
 import { Solicitud } from "../solicitud/entities/solicitud.entity";
 import { S3Service } from "../s3/s3.service";
 import { NormativaProyecto } from "../proyecto/entities/normativaProyecto.entity";
 import { ExcesoNormativa, excesoDeNormativa } from "./normativa";
+import { ArriendoPublico, PedidoUnidades, UnidadService } from "../unidad/unidad.service";
+import { aPedido } from "../unidad/dto/agregarUnidades.dto";
 
 const ORDEN: Record<OrdenModelo, FindOptionsOrder<ModeloCasa>> = {
     precio_asc: {precio:'ASC'},
@@ -42,11 +45,13 @@ export class ModeloCasaService{
         private readonly galeriaRepository: Repository<GaleriaModeloCasa>,
         @InjectRepository(NormativaProyecto)
         private readonly normativaRepository: Repository<NormativaProyecto>,
-        private readonly s3Service: S3Service
+        private readonly s3Service: S3Service,
+        private readonly unidadService: UnidadService
     ){}
 
     async crearModeloCasa(crearModeloCasaDto:CrearModeloCasaDto):Promise<ModeloCasa>{
         this.exigirArchivos(crearModeloCasaDto);
+        const pedido = this.pedirUnidades(crearModeloCasaDto);
         const proyecto = await this.buscarProyectoDeViviendas(crearModeloCasaDto.id_proyecto);
 
         const modeloCasa = new ModeloCasa();
@@ -69,8 +74,12 @@ export class ModeloCasaService{
             modeloCasa.bono = crearModeloCasaDto.bono?.trim() || null;
             modeloCasa.imgPrincipal = crearModeloCasaDto.imgPrincipal;
             modeloCasa.caracteristicas = await this.buscarCaracteristicas(crearModeloCasaDto.caracteristicasID);
-            modeloCasa.unidades = crearModeloCasaDto.unidades ?? 1;
-            modeloCasa.estado = calcularEstado(modeloCasa.unidades, 0, 0);
+            // Nace sin unidades: crearParaModelo las crea y deja el total y el estado guardados.
+            modeloCasa.unidades = 0;
+            modeloCasa.unidadesReservadas = 0;
+            modeloCasa.unidadesVendidas = 0;
+            modeloCasa.unidadesArriendo = 0;
+            modeloCasa.estado = EstadoModelo.DISPONIBLE;
             modeloCasa.activo = crearModeloCasaDto.activo ?? true;
         this.exigirTerrenoEnCasas(modeloCasa);
         await this.exigirConfirmacionNormativa(modeloCasa, crearModeloCasaDto.confirmarExceso);
@@ -79,8 +88,25 @@ export class ModeloCasaService{
             throw new ConflictException("Ya existe un modelo con ese nombre. Elige otro.")
         }
 
-        return this.modeloCasaRepository.save(modeloCasa)
+        // El modelo y sus unidades se guardan juntos: si algo falla no queda un modelo sin unidades.
+        return this.modeloCasaRepository.manager.transaction(async (manager) => {
+            const guardado = await manager.save(ModeloCasa, modeloCasa);
+            guardado.unidades = await this.unidadService.crearParaModelo(manager, guardado, pedido);
+            return guardado;
+        });
+    }
 
+    // Casa: cantidad (1 por defecto). Departamento: pisos y terminación, sin cantidad.
+    private pedirUnidades(dto:CrearModeloCasaDto):PedidoUnidades{
+        const esDepartamento = dto.tipoVivienda === TipoVivienda.DEPARTAMENTO;
+        const pedido = aPedido({
+            cantidad: esDepartamento ? dto.unidades : dto.unidades ?? 1,
+            pisoDesde: dto.pisoDesde, pisoHasta: dto.pisoHasta, terminacion: dto.terminacion,
+        });
+        if(esDepartamento && 'cantidad' in pedido){
+            throw new BadRequestException('Un departamento necesita piso desde, piso hasta y terminación');
+        }
+        return pedido;
     }
 
     async actualizarModeloCasa(id:string, actualizarModeloCasaDto:ActualizarModeloCasaDto):Promise<ModeloCasa>{
@@ -88,8 +114,13 @@ export class ModeloCasaService{
         const {id_proyecto, estacionamiento, caracteristicasID, confirmarExceso, ...cambios} = actualizarModeloCasaDto;
         this.exigirArchivos(cambios, modelo);
 
+        let proyectoNuevo:string | null = null;
         if(id_proyecto !== undefined){
-            modelo.proyecto = await this.buscarProyectoDeViviendas(id_proyecto);
+            const proyecto = await this.buscarProyectoDeViviendas(id_proyecto);
+            if(proyecto.id !== modelo.proyecto.id){
+                proyectoNuevo = proyecto.id;
+            }
+            modelo.proyecto = proyecto;
         }
         if(estacionamiento !== undefined) modelo.estacionamientos = estacionamiento;
         if(caracteristicasID !== undefined) modelo.caracteristicas = await this.buscarCaracteristicas(caracteristicasID);
@@ -112,13 +143,16 @@ export class ModeloCasaService{
             if(!actual){
                 throw new NotFoundException('No se encontró el modelo');
             }
+            // Los totales cambian desde Unidades y Reservas: se toman de la fila bloqueada para no pisarlos con datos viejos.
+            modelo.unidades = actual.unidades;
             modelo.unidadesReservadas = actual.unidadesReservadas;
             modelo.unidadesVendidas = actual.unidadesVendidas;
-            const ocupadas = modelo.unidadesReservadas + modelo.unidadesVendidas;
-            if(cambios.unidades !== undefined && cambios.unidades < ocupadas){
-                throw new BadRequestException(`No puedes dejar menos de ${ocupadas} unidades: hay ${ocupadas} reservadas o vendidas.`);
+            modelo.unidadesArriendo = actual.unidadesArriendo;
+            if(proyectoNuevo !== null){
+                await this.unidadService.moverDeProyecto(manager, id, proyectoNuevo);
             }
-            modelo.estado = calcularEstado(modelo.unidades, modelo.unidadesReservadas, modelo.unidadesVendidas);
+            // El estado también viene de la fila bloqueada: depende de las casas en arriendo y editar no mueve contadores.
+            modelo.estado = actual.estado;
             return manager.save(ModeloCasa, modelo);
         });
     }
@@ -158,18 +192,25 @@ export class ModeloCasaService{
     }
 
     // La copia queda como borrador y usa las mismas URLs de S3, así que no hay archivos que limpiar si falla.
-    // Un solo save con cascada guarda el modelo y su galería en la misma transacción.
+    // Una sola transacción guarda el modelo con su galería (cascada) y crea las unidades: la misma cantidad que el original,
+    // con los siguientes números libres del proyecto y sin piso (el admin las ajusta).
     async duplicarModeloCasa(id:string, nombreModelo:string):Promise<ModeloCasa>{
-        const {id:_id, creadoEn:_creadoEn, fotos, ...datos} = await this.obtenerModeloAdmin(id);
+        const {id:_id, creadoEn:_creadoEn, fotos, unidades, ...datos} = await this.obtenerModeloAdmin(id);
 
         if(await this.buscarPorNombre(nombreModelo)){
             throw new ConflictException(`Ya existe un modelo con el nombre "${nombreModelo}". Elige otro nombre.`);
         }
 
-        return this.modeloCasaRepository.save(Object.assign(new ModeloCasa(), datos, {
-            nombreModelo, activo:false, estado:EstadoModelo.DISPONIBLE, unidadesReservadas:0, unidadesVendidas:0,
-            fotos:(fotos ?? []).map(({urlImagen, orden}) => Object.assign(new GaleriaModeloCasa(), {urlImagen, orden})),
-        }));
+        return this.modeloCasaRepository.manager.transaction(async (manager) => {
+            const copia = await manager.save(ModeloCasa, Object.assign(new ModeloCasa(), datos, {
+                nombreModelo, activo:false, estado:EstadoModelo.DISPONIBLE, unidades:0, unidadesReservadas:0, unidadesVendidas:0, unidadesArriendo:0,
+                fotos:(fotos ?? []).map(({urlImagen, orden}) => Object.assign(new GaleriaModeloCasa(), {urlImagen, orden})),
+            }));
+            if(unidades > 0){
+                copia.unidades = await this.unidadService.crearParaModelo(manager, copia, {cantidad:unidades});
+            }
+            return copia;
+        });
     }
 
     // El formulario lo consulta antes de subir archivos a S3.
@@ -222,38 +263,78 @@ export class ModeloCasaService{
         return caracteristicas;
     }
 
-    mostrarModelosCasa(filtros: FiltrosModeloCasaDto = {}):Promise<ModeloCasa[]>{
+    async mostrarModelosCasa(filtros: FiltrosModeloCasaDto = {}):Promise<(ModeloCasa & {arriendos:ArriendoPublico[]})[]>{
         const ciudad = filtros.id_ciudad || filtros.id_region
             ? {...(filtros.id_ciudad && {id:filtros.id_ciudad}), ...(filtros.id_region && {region:{id:filtros.id_region}})}
             : undefined;
 
-        const filtro : FindOptionsWhere<ModeloCasa> = {
+        // Lo que se pide igual en todas las ramas: el tipo, la moneda y el precio dependen de la rama.
+        const base : FindOptionsWhere<ModeloCasa> = {
             activo:true,
             proyecto: {activo:true, ...(filtros.id_proyecto && {id:filtros.id_proyecto}), ...(ciudad && {ciudad})},
-            ...(filtros.tipoOperacion && {tipoOperacion:filtros.tipoOperacion}),
             ...(filtros.tipoVivienda && {tipoVivienda:filtros.tipoVivienda}),
-            ...(filtros.moneda && {moneda:filtros.moneda}),
             ...(filtros.mascotas !== undefined && {mascotas:filtros.mascotas}),
         };
+        if(filtros.dormitorios !== undefined) base.dormitorios = MoreThanOrEqual(filtros.dormitorios);
+        if(filtros.banos !== undefined) base.banos = MoreThanOrEqual(filtros.banos);
+        if(filtros.superficieMin !== undefined) base.superficieConstruida = MoreThanOrEqual(filtros.superficieMin);
 
+        const filtro : FindOptionsWhere<ModeloCasa> = {
+            ...base,
+            ...(filtros.tipoOperacion && {tipoOperacion:filtros.tipoOperacion}),
+            ...(filtros.moneda && {moneda:filtros.moneda}),
+        };
         const precio = rango(filtros.precioMin, filtros.precioMax);
         if(precio) filtro.precio = precio;
-        if(filtros.dormitorios !== undefined) filtro.dormitorios = MoreThanOrEqual(filtros.dormitorios);
-        if(filtros.banos !== undefined) filtro.banos = MoreThanOrEqual(filtros.banos);
-        if(filtros.superficieMin !== undefined) filtro.superficieConstruida = MoreThanOrEqual(filtros.superficieMin);
+
+        // En "Arrendar" también entran los modelos de venta con una casa en arriendo disponible.
+        const rentaMasBaja = filtros.tipoOperacion === TipoOperacion.ARRIENDO
+            ? await this.rentasDeModelosEnVenta(base, precio, filtros.moneda)
+            : new Map<string, number>();
+        const where : FindOptionsWhere<ModeloCasa> | FindOptionsWhere<ModeloCasa>[] = rentaMasBaja.size > 0
+            ? [filtro, {...base, tipoOperacion:TipoOperacion.VENTA, id:In([...rentaMasBaja.keys()])}]
+            : filtro;
 
         const orden = filtros.orden ? ORDEN[filtros.orden] : {nombreModelo:'ASC' as const};
-        return this.modeloCasaRepository.find({where:filtro, order:{...orden, fotos:{orden:'ASC'}}});
+        const modelos = await this.modeloCasaRepository.find({where, order:{...orden, fotos:{orden:'ASC'}}});
+        if(rentaMasBaja.size > 0 && (filtros.orden === 'precio_asc' || filtros.orden === 'precio_desc')){
+            // Un modelo de venta se compara por su renta más baja, no por su precio de venta. La BD no puede ordenar así, y el sort de JS es estable.
+            const precioEfectivo = (m:ModeloCasa) => rentaMasBaja.get(m.id) ?? Number(m.precio);
+            const signo = filtros.orden === 'precio_asc' ? 1 : -1;
+            modelos.sort((a, b) => signo * (precioEfectivo(a) - precioEfectivo(b)));
+        }
+        return this.conArriendos(modelos);
     }
 
-    async obtenerModeloByID(id:string): Promise<ModeloCasa>{
+    // Renta más baja de las casas DISPONIBLE (que caben en el rango) de cada modelo de venta que cumple los filtros.
+    // Las rentas están en pesos: con moneda=UF no hay nada que comparar y no entra ninguno.
+    private async rentasDeModelosEnVenta(base:FindOptionsWhere<ModeloCasa>, precio:FindOperator<number> | undefined, moneda?:Moneda):Promise<Map<string, number>>{
+        const rentas = new Map<string, number>();
+        if(moneda === Moneda.UF) return rentas;
+        const casas = await this.modeloCasaRepository.manager.find(Unidad, {
+            where:{arriendo:'DISPONIBLE', ...(precio && {renta:precio}), modeloCasa:{...base, tipoOperacion:TipoOperacion.VENTA}},
+            select:{id:true, renta:true, modeloCasa:{id:true}}, relations:{modeloCasa:true}, loadEagerRelations:false,
+        });
+        for(const {renta, modeloCasa} of casas){
+            rentas.set(modeloCasa.id, Math.min(renta!, rentas.get(modeloCasa.id) ?? Infinity));
+        }
+        return rentas;
+    }
+
+    // Lo único del arriendo que sale al público son las casas DISPONIBLE, con una sola consulta para todos los modelos.
+    private async conArriendos(modelos:ModeloCasa[]):Promise<(ModeloCasa & {arriendos:ArriendoPublico[]})[]>{
+        const arriendos = await this.unidadService.arriendosDisponibles(modelos.map((m) => m.id));
+        return modelos.map((m) => ({...m, arriendos:arriendos.get(m.id) ?? []}));
+    }
+
+    async obtenerModeloByID(id:string): Promise<ModeloCasa & {arriendos:ArriendoPublico[]}>{
         const modelo = await this.modeloCasaRepository.findOne({where:{id:id,activo:true,proyecto:{activo:true}},order:{fotos:{orden:'ASC'}}});
 
         if(!modelo){
             throw new NotFoundException('No se encontró el modelo');
         }
 
-        return modelo;
+        return (await this.conArriendos([modelo]))[0];
     }
 
     listarModelosAdmin():Promise<ModeloCasa[]>{

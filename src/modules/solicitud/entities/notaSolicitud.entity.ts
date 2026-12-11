@@ -20,6 +20,11 @@ export class NotaSolicitud{
     @JoinColumn({name:'id_usuario', foreignKeyConstraintName:'FK_nota_solicitud_usuario'})
     usuario:Usuario | null;
 
+    // La otra solicitud que menciona la nota (cambio de modelo al reservar).
+    @ManyToOne(()=> Solicitud, {nullable:true, onDelete:'SET NULL'})
+    @JoinColumn({name:'id_solicitud_relacionada', foreignKeyConstraintName:'FK_nota_solicitud_relacionada'})
+    solicitudRelacionada:Solicitud | null;
+
     @CreateDateColumn({name:'creado_en'})
     creadoEn:Date;
 }

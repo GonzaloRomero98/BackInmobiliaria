@@ -56,6 +56,44 @@ describe('describirAccion', () => {
     expect(estado(undefined)).toBe('Cambió el estado de un local');
   });
 
+  it('devolver una venta dice la casa y el modelo que dejó el controlador', () => {
+    const devolver = (detalle?: Record<string, unknown>) => describirAccion(registro('PATCH', `/api/reservas/${ID}/devolver`, { detalle }), nombres);
+    expect(devolver({ numero: '9', modelo: 'Roble' })).toBe('Marcó devuelta la venta de la casa 9 del modelo «Roble»');
+    // Si falló (409, 404) o la reserva no tenía unidad, no hay número.
+    expect(devolver(undefined)).toBe('Marcó devuelta una venta');
+    expect(devolver({ numero: null, modelo: 'Roble' })).toBe('Marcó devuelta una venta');
+  });
+
+  it('las unidades del plano: agregar, renombrar y borrar', () => {
+    const agregar = (detalle?: Record<string, unknown>) => describirAccion(registro('POST', `/api/modeloCasa/admin/${FOTO}/unidades`, { detalle }), nombres);
+    expect(agregar({ cantidad: 10, modelo: 'Roble' })).toBe('Agregó 10 unidades al modelo «Roble»');
+    expect(agregar({ cantidad: 1, modelo: 'Roble' })).toBe('Agregó 1 unidad al modelo «Roble»');
+    // Si falló (400, 409), el controlador no dejó detalle.
+    expect(agregar(undefined)).toBe('Agregó unidades a un modelo');
+    expect(describirAccion(registro('PATCH', `/api/unidades/${FOTO}`), nombres)).toBe('Renombró una unidad');
+    expect(describirAccion(registro('DELETE', `/api/unidades/${FOTO}`), nombres)).toBe('Borró una unidad');
+  });
+
+  it('el arriendo de una casa dice el número que dejó el controlador', () => {
+    const accion = (metodo: string, ruta: string, detalle?: Record<string, unknown>) => describirAccion(registro(metodo, `/api/unidades/${FOTO}${ruta}`, { detalle }), nombres);
+    expect(accion('PATCH', '/arriendo', { numero: '9', cambioRenta: false })).toBe('Puso en arriendo la casa 9');
+    expect(accion('PATCH', '/arriendo', { numero: '9', cambioRenta: true })).toBe('Cambió la renta de la casa 9');
+    expect(accion('DELETE', '/arriendo', { numero: '9' })).toBe('Sacó del arriendo la casa 9');
+    expect(accion('PATCH', '/arriendo/estado', { numero: '9', estado: 'ARRENDADA' })).toBe('Marcó arrendada la casa 9');
+    expect(accion('PATCH', '/arriendo/estado', { numero: '9', estado: 'DISPONIBLE' })).toBe('Volvió a disponible la casa 9');
+    // Si falló (400, 409, 404), el controlador no dejó detalle.
+    expect(accion('PATCH', '/arriendo')).toBe('Puso en arriendo una casa');
+    expect(accion('DELETE', '/arriendo')).toBe('Sacó una casa del arriendo');
+    expect(accion('PATCH', '/arriendo/estado')).toBe('Cambió el estado de arriendo de una casa');
+  });
+
+  it('una reserva dice el lote y, con otro modelo, que se creó una solicitud nueva', () => {
+    const reservar = (detalle?: Record<string, unknown>) => describirAccion(registro('POST', '/api/reservas', { detalle }), nombres);
+    expect(reservar({ numero: '7', modelo: 'Roble', otroModelo: false })).toBe('Reservó la unidad 7');
+    expect(reservar({ numero: '12', modelo: 'Lingue', otroModelo: true })).toBe('Reservó la unidad 12 del modelo «Lingue» creando una solicitud nueva');
+    expect(reservar(undefined)).toBe('Registró una reserva');
+  });
+
   it('un recurso eliminado se nombra con el nombre guardado en el detalle', () => {
     expect(describirAccion(registro('DELETE', `/api/proyectos/${FOTO}/definitivo`, { detalle: { nombre: 'Las Lomas' } }), nombres)).toBe('Eliminó definitivamente el proyecto «Las Lomas»');
     expect(describirAccion(registro('DELETE', `/api/modeloCasa/${FOTO}/definitivo`), nombres)).toBe('Eliminó definitivamente un modelo');

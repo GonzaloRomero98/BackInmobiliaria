@@ -14,6 +14,7 @@ import { ModeloCasaModule } from "./modules/modeloCasa/modelo-casa.module";
 import { CaracteristicaModule } from "./modules/caracteristicas/caracteristica.module";
 import { SolicitudModule } from "./modules/solicitud/solicitud.module";
 import { ReservaModule } from "./modules/reserva/reserva.module";
+import { UnidadModule } from "./modules/unidad/unidad.module";
 import { AuditoriaModule } from "./modules/auditoria/auditoria.module";
 import { AuditoriaMiddleware } from "./modules/auditoria/auditoria.middleware";
 import { EstadoBaseDatosModule } from "./modules/estadoBaseDatos/estado-base-datos.module";
@@ -52,6 +53,7 @@ import { DuplicadoFilter } from "./database/duplicado.filter";
     CaracteristicaModule,
     SolicitudModule,
     ReservaModule,
+    UnidadModule,
     MetricasModule
   ],
   providers: [

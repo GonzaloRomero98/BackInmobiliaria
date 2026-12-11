@@ -40,7 +40,7 @@ Object.assign(process.env, {
 delete process.env.AWS_SESSION_TOKEN;
 
 type MockRepo = Record<
-  'find' | 'findOne' | 'findBy' | 'findAndCount' | 'count' | 'exists' | 'create' | 'save' | 'remove' | 'delete' | 'update' | 'createQueryBuilder',
+  'find' | 'findOne' | 'findBy' | 'findAndCount' | 'count' | 'exists' | 'create' | 'save' | 'remove' | 'delete' | 'update' | 'insert' | 'createQueryBuilder',
   jest.Mock
 >;
 
@@ -71,6 +71,7 @@ function repo(entity: unknown): MockRepo {
       remove: jest.fn(),
       delete: jest.fn(),
       update: jest.fn(),
+      insert: jest.fn(),
       createQueryBuilder: jest.fn(() => queryBuilder),
     });
     Object.assign(repos.get(entity)!, { manager: { transaction: (cb: (m: unknown) => unknown) => cb(gestorSimulado), find: gestorSimulado.find, exists: gestorSimulado.exists } });
@@ -78,13 +79,23 @@ function repo(entity: unknown): MockRepo {
   return repos.get(entity)!;
 }
 
+// recalcularModelo relee el modelo sin bloqueo ni relaciones tras mover contadores: aquí siempre lo encuentra, con 1 unidad libre.
+const FILA_RECALCULO = { id: UUID, unidades: 1, unidadesReservadas: 0, unidadesVendidas: 0, unidadesArriendo: 0 };
+const esRecalculo = (entidad: unknown, opciones?: { lock?: unknown; relations?: unknown; loadEagerRelations?: boolean }) =>
+  entidad === ModeloCasa && !opciones?.lock && !opciones?.relations && opciones?.loadEagerRelations === false;
+
 const gestorSimulado = {
-  findOne: (entidad: unknown, opciones: unknown) => repo(entidad).findOne(opciones),
+  findOne: (entidad: unknown, opciones: unknown) => esRecalculo(entidad, opciones as never) ? Promise.resolve(FILA_RECALCULO) : repo(entidad).findOne(opciones),
+  // Casas disponibles para arrendar: ninguna.
+  count: () => Promise.resolve(0),
   find: (entidad: unknown, opciones: unknown) => repo(entidad).find(opciones),
   exists: (entidad: unknown, opciones: unknown) => repo(entidad).exists(opciones),
   delete: (entidad: unknown, criterio: unknown) => repo(entidad).delete(criterio),
   create: (entidad: unknown, datos: unknown) => repo(entidad).create(datos),
   createQueryBuilder: () => queryBuilder,
+  // Las unidades de un modelo nuevo se insertan y su total se actualiza con el mismo gestor.
+  insert: (entidad: unknown, datos: unknown) => repo(entidad).insert(datos),
+  update: (entidad: unknown, criterio: unknown, cambios: unknown) => repo(entidad).update(criterio, cambios),
   // save(entidad) con un solo argumento guarda la instancia que recibe.
   save: jest.fn((entidad: unknown, datos?: unknown) => datos === undefined ? Promise.resolve(entidad) : repo(entidad).save(datos)),
 };
@@ -251,7 +262,10 @@ describe('API (e2e, BD simulada)', () => {
       ['put', `/api/proyectos/${UUID}/normativa`],
       ['post', `/api/proyectos/${UUID}/locales`], ['get', '/api/locales'], ['patch', `/api/locales/${UUID}`], ['delete', `/api/locales/${UUID}`],
       ['patch', `/api/locales/${UUID}/estado`],
-      ['post', '/api/reservas'], ['patch', `/api/reservas/${UUID}/estado`],
+      ['post', '/api/reservas'], ['patch', `/api/reservas/${UUID}/estado`], ['patch', `/api/reservas/${UUID}/devolver`],
+      ['get', `/api/proyectos/${UUID}/unidades`], ['get', `/api/modeloCasa/admin/${UUID}/unidades`], ['post', `/api/modeloCasa/admin/${UUID}/unidades`],
+      ['patch', `/api/unidades/${UUID}`], ['delete', `/api/unidades/${UUID}`],
+      ['patch', `/api/unidades/${UUID}/arriendo`], ['delete', `/api/unidades/${UUID}/arriendo`], ['patch', `/api/unidades/${UUID}/arriendo/estado`],
       ['post', '/api/solicitudes/panel'], ['get', '/api/solicitudes'], ['get', '/api/solicitudes/exportar'], ['get', '/api/solicitudes/resumen'],
       ['get', `/api/solicitudes/${UUID}`], ['patch', `/api/solicitudes/${UUID}/contactado`], ['post', `/api/solicitudes/${UUID}/notas`],
       ['patch', `/api/solicitudes/${UUID}/visita`], ['post', `/api/solicitudes/${UUID}/cotizaciones`], ['patch', `/api/solicitudes/${UUID}`],
@@ -872,8 +886,10 @@ describe('API (e2e, BD simulada)', () => {
       repo(Proyecto).findOne.mockResolvedValue({ id: UUID });
       const { superficieTerreno: _t, ...sinTerreno } = body;
       await http().post('/api/modeloCasa').set(auth(adminToken))
-        .send({ ...sinTerreno, tipoVivienda: 'DEPARTAMENTO', gastosComunes: 85000, subsidios: ['DS1', 'DS19'], bono: 'Bono pie 10%', planoUrl: PLANO })
+        .send({ ...sinTerreno, tipoVivienda: 'DEPARTAMENTO', gastosComunes: 85000, subsidios: ['DS1', 'DS19'], bono: 'Bono pie 10%', planoUrl: PLANO, pisoDesde: 1, pisoHasta: 3, terminacion: '01' })
         .expect(201);
+      // Sin el rango de pisos un departamento no se puede crear.
+      await http().post('/api/modeloCasa').set(auth(adminToken)).send({ ...sinTerreno, tipoVivienda: 'DEPARTAMENTO' }).expect(400);
       expect(repo(ModeloCasa).save.mock.calls[0][0]).toMatchObject({ tipoVivienda: 'DEPARTAMENTO', superficieTerreno: null, gastosComunes: 85000, subsidios: ['DS1', 'DS19'] });
       await http().post('/api/modeloCasa').set(auth(adminToken)).send(sinTerreno).expect(400);
     });
@@ -997,16 +1013,13 @@ describe('API (e2e, BD simulada)', () => {
     it('PATCH de modelo inexistente -> 404', () =>
       http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ precio: 1 }).expect(404));
 
-    it('PATCH unidades y publicar: el estado lo calcula el servidor (el enviado se ignora)', async () => {
+    it('PATCH y publicar: el estado lo calcula el servidor y las unidades ya no se editan aquí (el valor enviado se descarta)', async () => {
       repo(ModeloCasa).findOne.mockResolvedValue({
         id: UUID, proyecto: { id: UUID }, nombreModelo: 'Casa A', activo: false, caracteristicas: [],
         unidades: 2, unidadesReservadas: 2, unidadesVendidas: 0, estado: 'RESERVADO',
       });
       const res = await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ estado: 'VENDIDO', unidades: 4, activo: true }).expect(200);
-      expect(res.body).toMatchObject({ unidades: 4, estado: 'DISPONIBLE', activo: true });
-      await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ unidades: 0 }).expect(400);
-      await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ unidades: 1.5 }).expect(400);
-      await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ unidades: 1 }).expect(400);
+      expect(res.body).toMatchObject({ unidades: 2, estado: 'RESERVADO', activo: true });
     });
 
     it('GET /admin lista también borradores; solo ADMIN', async () => {
@@ -1244,7 +1257,7 @@ describe('API (e2e, BD simulada)', () => {
   });
 
   describe('reservas', () => {
-    const crear = { id_solicitud: UUID, rut: '12.345.678-5' };
+    const crear = { id_solicitud: UUID, rut: '12.345.678-5', id_unidad: UUID };
 
     it('POST sin token -> 401', () =>
       http().post('/api/reservas').send(crear).expect(401));
@@ -1253,7 +1266,9 @@ describe('API (e2e, BD simulada)', () => {
       ['RUT con dígito verificador incorrecto', { rut: '12.345.678-4' }],
       ['RUT vacío', { rut: '' }],
       ['id_solicitud que no es UUID', { id_solicitud: 'x' }],
-      ['lote de más de 50 caracteres', { lote: 'x'.repeat(51) }],
+      ['id_unidad ausente', { id_unidad: undefined }],
+      ['id_unidad que no es UUID', { id_unidad: 'x' }],
+      ['otroModelo que no es booleano', { otroModelo: 'si' }],
     ])('POST con %s -> 400', (_caso, cambio) =>
       http().post('/api/reservas').set(auth(secretarioToken)).send({ ...crear, ...cambio }).expect(400));
 
@@ -1269,6 +1284,50 @@ describe('API (e2e, BD simulada)', () => {
       await http().patch('/api/reservas/x/estado').set(auth(adminToken)).send({ estado: 'VENDIDA' }).expect(400);
       await http().patch(`/api/reservas/${UUID}/estado`).send({ estado: 'VENDIDA' }).expect(401);
     });
+
+    // "Devuelta por no pago" es un hecho legal y financiero: solo ADMIN.
+    it('PATCH devolver: sin token -> 401, SECRETARIO -> 403, id que no es UUID -> 400', async () => {
+      await http().patch(`/api/reservas/${UUID}/devolver`).expect(401);
+      await http().patch(`/api/reservas/${UUID}/devolver`).set(auth(secretarioToken)).expect(403);
+      await http().patch('/api/reservas/x/devolver').set(auth(adminToken)).expect(400);
+    });
+  });
+
+  describe('unidades del plano', () => {
+    const RUTAS_ADMIN: ['get' | 'post' | 'patch' | 'delete', string][] = [
+      ['get', `/api/modeloCasa/admin/${UUID}/unidades`], ['post', `/api/modeloCasa/admin/${UUID}/unidades`],
+      ['patch', `/api/unidades/${UUID}`], ['delete', `/api/unidades/${UUID}`],
+    ];
+
+    it.each([...RUTAS_ADMIN, ['get', `/api/proyectos/${UUID}/unidades`] as const])('%s %s sin sesión -> 401', (metodo, ruta) =>
+      http()[metodo](ruta).send({}).expect(401));
+
+    it.each(RUTAS_ADMIN)('%s %s con SECRETARIO -> 403', (metodo, ruta) =>
+      http()[metodo](ruta).set(auth(secretarioToken)).send({ cantidad: 1 }).expect(403));
+
+  describe('arriendo de una casa', () => {
+    const fijar = `/api/unidades/${UUID}/arriendo`;
+    const estado = `/api/unidades/${UUID}/arriendo/estado`;
+
+    it.each([['patch', fijar], ['delete', fijar], ['patch', estado]] as const)('%s %s sin sesión -> 401', (metodo, ruta) =>
+      http()[metodo](ruta).send({}).expect(401));
+
+    // Poner, cambiar la renta y sacar del arriendo son del admin; marcar arrendada la hace también el ejecutivo.
+    it.each([['patch', fijar], ['delete', fijar]] as const)('%s %s con SECRETARIO -> 403', (metodo, ruta) =>
+      http()[metodo](ruta).set(auth(secretarioToken)).send({ renta: 450000 }).expect(403));
+
+    it.each([0, -1, 100000001, 450000.5, '450000', undefined])('PATCH arriendo con renta %p -> 400', (renta) =>
+      http().patch(fijar).set(auth(adminToken)).send({ renta }).expect(400));
+
+    it.each([['SECRETARIO', () => secretarioToken], ['ADMIN', () => adminToken]])('PATCH arriendo/estado con %s y un estado inválido -> 400', (_rol, token) =>
+      Promise.all(['LIBRE', 'EN_ARRIENDO', undefined].map((valor) => http().patch(estado).set(auth(token())).send({ estado: valor }).expect(400))));
+
+    it('un id que no es UUID -> 400', async () => {
+      await http().patch('/api/unidades/x/arriendo').set(auth(adminToken)).send({ renta: 450000 }).expect(400);
+      await http().delete('/api/unidades/x/arriendo').set(auth(adminToken)).expect(400);
+      await http().patch('/api/unidades/x/arriendo/estado').set(auth(secretarioToken)).send({ estado: 'ARRENDADA' }).expect(400);
+    });
+  });
   });
 
   describe('solicitudes', () => {
@@ -1357,6 +1416,15 @@ describe('API (e2e, BD simulada)', () => {
       });
     });
 
+    // La casa concreta solo tiene sentido dentro de su modelo: sin modelo (con un local o sin nada) se rechaza.
+    it.each([['sin modelo', {}], ['con un local', { id_local: UUID }]])('POST con id_unidad %s -> 400 sin guardar', async (_caso, extra) => {
+      const { id_modelo_casa: _m, ...sinModelo } = body;
+      repo(ModeloCasa).findOne.mockResolvedValue({ id: UUID });
+      const res = await http().post('/api/solicitudes').send({ ...sinModelo, ...extra, id_unidad: UUID }).expect(400);
+      expect(res.body.message).toEqual(['La casa se indica junto con su modelo']);
+      expect(repo(Solicitud).save).not.toHaveBeenCalled();
+    });
+
     it('POST con modelo inexistente -> 404', () =>
       http().post('/api/solicitudes').send(body).expect(404));
 
@@ -1407,7 +1475,7 @@ describe('API (e2e, BD simulada)', () => {
       repo(Solicitud).findOne.mockResolvedValue({ id: UUID, nombre: 'Ana', modeloCasa: { id: 'm1', nombreModelo: 'Aurora' } });
       const res = await http().get(`/api/solicitudes/${UUID}`).set(auth(secretarioToken)).expect(200);
       expect(res.body.modeloCasa.nombreModelo).toBe('Aurora');
-      expect(repo(Solicitud).findOne).toHaveBeenCalledWith({ where: { id: UUID }, relations: { modeloCasa: { proyecto: { ciudad: { region: true } } }, local: { proyecto: { ciudad: { region: true } } }, reservas: true } });
+      expect(repo(Solicitud).findOne).toHaveBeenCalledWith({ where: { id: UUID }, relations: { modeloCasa: { proyecto: { ciudad: { region: true } } }, local: { proyecto: { ciudad: { region: true } } }, unidad: true, reservas: { unidad: true } } });
       await http().get(`/api/solicitudes/${UUID}`).set(auth(adminToken)).expect(200);
 
       await http().get(`/api/solicitudes/${UUID}`).expect(401);
@@ -1444,6 +1512,7 @@ describe('API (e2e, BD simulada)', () => {
 
       it.each([
         ['motivo inválido', { motivo: 'CARO' }],
+        ['el motivo DEVUELTA, que solo pone la devolución por no pago', { motivo: 'DEVUELTA' }],
         ['OTRO sin detalle', { motivo: 'OTRO' }],
       ])('PATCH descarte con %s -> 400', (_caso, cuerpo) =>
         http().patch(`/api/solicitudes/${UUID}/descarte`).set(auth(secretarioToken)).send(cuerpo).expect(400));

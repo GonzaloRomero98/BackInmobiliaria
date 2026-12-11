@@ -27,11 +27,12 @@ export enum MotivoDescarte{
     OTRA_OPCION = 'OTRA_OPCION',
     NO_RESPONDE = 'NO_RESPONDE',
     OTRO = 'OTRO',
+    DEVUELTA = 'DEVUELTA',
 }
 
 export const ETIQUETA_MOTIVO_DESCARTE: Record<MotivoDescarte, string> = {
     PRECIO: 'Precio', CREDITO: 'No califica al crédito', UBICACION: 'Ubicación',
-    OTRA_OPCION: 'Compró o arrendó en otro lado', NO_RESPONDE: 'No responde', OTRO: 'Otro',
+    OTRA_OPCION: 'Compró o arrendó en otro lado', NO_RESPONDE: 'No responde', OTRO: 'Otro', DEVUELTA: 'Devuelta por no pago',
 };
 
 // Se calcula con lo que ya registra el ejecutivo (ver etapa.ts); no se guarda.

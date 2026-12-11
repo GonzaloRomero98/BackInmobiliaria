@@ -19,13 +19,11 @@ export const DISTANCIA_DUPLICADO_M = 50;
 
 const CAMPOS_DE_VIVIENDAS = ['etapa', 'fechaEntrega', 'salaDireccion', 'salaHorario', 'salaHorarios', 'salaTelefono', 'salaLatitud', 'salaLongitud'] as const;
 
-// Un strip center no tiene etapa, entrega ni sala de ventas (null se acepta: es "sin valor"); solo él tiene plano de locales.
+// Un strip center no tiene etapa, entrega ni sala de ventas (null se acepta: es "sin valor").
+// El plano (planoUrl) lo pueden tener los dos: en un strip center es el plano de locales y en viviendas la imagen del loteo.
 function exigirCamposDelTipo(esStripCenter:boolean, datos:ActualizarProyectoDto){
     if(esStripCenter && CAMPOS_DE_VIVIENDAS.some((campo) => datos[campo] != null)){
         throw new BadRequestException('Un strip center no tiene etapa, fecha de entrega ni sala de ventas');
-    }
-    if(!esStripCenter && datos.planoUrl != null){
-        throw new BadRequestException('Solo un strip center tiene plano de locales');
     }
 }
 

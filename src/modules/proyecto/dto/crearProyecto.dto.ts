@@ -89,7 +89,7 @@ export class CrearProyectoDto{
     @IsBoolean()
     esStripCenter?:boolean;
 
-    // Plano de locales, solo en strip centers.
+    // Plano del proyecto: de locales en un strip center o del loteo en uno de viviendas.
     @IsOptional()
     @IsString()
     @UrlHttps()

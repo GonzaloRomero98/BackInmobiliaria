@@ -59,6 +59,8 @@ const DESCRIPCIONES: Record<string, Texto> = {
     'DELETE solicitudes/:id': () => 'Eliminó una solicitud',
 
     'POST reservas': () => 'Registró una reserva',
+    'PATCH unidades/:id': () => 'Renombró una unidad',
+    'DELETE unidades/:id': () => 'Borró una unidad',
     'PATCH reservas/:id/estado': () => 'Cambió el estado de una reserva',
 
     'POST auth/logout': () => 'Cerró sesión',
@@ -81,6 +83,22 @@ function describirLogin(estado: number | null, exito: boolean): string {
     if (estado === 429) return 'Inicio de sesión bloqueado por demasiados intentos';
     if (estado === 400) return 'Intento de inicio de sesión con datos inválidos';
     return 'Inicio de sesión fallido';
+}
+
+// Frases del arriendo de una casa. Sin el número (la acción falló) se queda en la versión general.
+function describirArriendo(r: RegistroDescribible, patron: string): string | null {
+    const { numero, cambioRenta, estado } = r.detalle ?? {};
+    const casa = typeof numero === 'string' ? `la casa ${numero}` : null;
+    if (r.metodo === 'PATCH' && patron === 'unidades/:id/arriendo') {
+        if (!casa) return 'Puso en arriendo una casa';
+        return cambioRenta ? `Cambió la renta de ${casa}` : `Puso en arriendo ${casa}`;
+    }
+    if (r.metodo === 'DELETE' && patron === 'unidades/:id/arriendo') return casa ? `Sacó del arriendo ${casa}` : 'Sacó una casa del arriendo';
+    if (r.metodo === 'PATCH' && patron === 'unidades/:id/arriendo/estado') {
+        if (!casa) return 'Cambió el estado de arriendo de una casa';
+        return estado === 'ARRENDADA' ? `Marcó arrendada ${casa}` : `Volvió a disponible ${casa}`;
+    }
+    return null;
 }
 
 type RegistroDescribible = Pick<Auditoria, 'accion' | 'metodo' | 'ruta' | 'estado' | 'exito' | 'detalle'>;
@@ -106,6 +124,24 @@ export function describirAccion(r: RegistroDescribible, nombres: ReadonlyMap<str
         const texto = { ARRENDADO: 'arrendado', DISPONIBLE: 'disponible' }[estado as string];
         return typeof nombre === 'string' && texto ? `Marcó el local «${nombre}» como ${texto}` : 'Cambió el estado de un local';
     }
+
+    if (r.metodo === 'POST' && ruta.patron === 'modeloCasa/admin/:id/unidades') {
+        const { cantidad, modelo } = r.detalle ?? {};
+        if (typeof cantidad !== 'number' || typeof modelo !== 'string') return 'Agregó unidades a un modelo';
+        return `Agregó ${cantidad} ${cantidad === 1 ? 'unidad' : 'unidades'} al modelo «${modelo}»`;
+    }
+    if (r.metodo === 'POST' && ruta.patron === 'reservas' && r.detalle?.numero !== undefined) {
+        const { numero, modelo, otroModelo } = r.detalle;
+        return otroModelo ? `Reservó la unidad ${numero} del modelo «${modelo}» creando una solicitud nueva` : `Reservó la unidad ${numero}`;
+    }
+
+    if (r.metodo === 'PATCH' && ruta.patron === 'reservas/:id/devolver') {
+        const { numero, modelo } = r.detalle ?? {};
+        return typeof numero === 'string' && typeof modelo === 'string'
+            ? `Marcó devuelta la venta de la casa ${numero} del modelo «${modelo}»` : 'Marcó devuelta una venta';
+    }
+
+    if (ruta.patron === 'unidades/:id/arriendo' || ruta.patron === 'unidades/:id/arriendo/estado') return describirArriendo(r, ruta.patron);
 
     const texto = DESCRIPCIONES[`${r.metodo} ${ruta.patron}`];
     if (!texto) return null;

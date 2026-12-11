@@ -77,6 +77,10 @@ export class ModeloCasa{
     @Column({name:'unidades_vendidas', type:'int', default:0})
     unidadesVendidas:number;
 
+    // Unidades del modelo que están en arriendo. Lo mantiene el servicio de arriendo.
+    @Column({name:'unidades_arriendo', type:'int', default:0})
+    unidadesArriendo:number;
+
     @Column({default:true})
     activo:boolean;
 
