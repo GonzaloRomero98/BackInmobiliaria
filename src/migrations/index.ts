@@ -23,6 +23,7 @@ import { SeguimientoEjecutivo1794800000000 } from "./1794800000000-SeguimientoEj
 import { StripCenters1794900000000 } from "./1794900000000-StripCenters";
 import { UnidadesIndividuales1795000000000 } from "./1795000000000-UnidadesIndividuales";
 import { ArriendoUnidades1795100000000 } from "./1795100000000-ArriendoUnidades";
+import { Camara3d1795200000000 } from "./1795200000000-Camara3d";
 
 // Las migraciones se registran a mano y en orden. Al generar una nueva hay que agregarla aquí.
 export const migraciones: (new () => MigrationInterface)[] = [
@@ -50,4 +51,5 @@ export const migraciones: (new () => MigrationInterface)[] = [
     StripCenters1794900000000,
     UnidadesIndividuales1795000000000,
     ArriendoUnidades1795100000000,
+    Camara3d1795200000000,
 ];

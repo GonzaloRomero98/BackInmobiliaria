@@ -70,6 +70,8 @@ export class ModeloCasaService{
             modeloCasa.gastosComunes = crearModeloCasaDto.gastosComunes ?? null;
             modeloCasa.modelo3dUrl = crearModeloCasaDto.modelo3dUrl ?? null;
             modeloCasa.planoUrl = crearModeloCasaDto.planoUrl ?? null;
+            modeloCasa.camara3d = crearModeloCasaDto.camara3d ?? null;
+            modeloCasa.camaraObjetivo = crearModeloCasaDto.camaraObjetivo ?? null;
             modeloCasa.subsidios = crearModeloCasaDto.subsidios ?? [];
             modeloCasa.bono = crearModeloCasaDto.bono?.trim() || null;
             modeloCasa.imgPrincipal = crearModeloCasaDto.imgPrincipal;

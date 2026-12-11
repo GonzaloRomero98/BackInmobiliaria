@@ -57,6 +57,27 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+## Optimizar un modelo 3D antes de subirlo
+
+Antes de subir un `.glb` en el panel (Modelos → Modelo 3D), conviene pasarlo por este script:
+
+```bash
+$ npm run optimizar-glb -- C:/ruta/al/modelo.glb
+```
+
+Deja `modelo.optimizado.glb` en la misma carpeta y muestra el peso, las mallas, los materiales y los triángulos de antes y después. Lo que hace:
+
+- une materiales y mallas repetidos (menos llamadas de dibujo en el celular);
+- simplifica la geometría sin mover muros (error máximo de 0,1 mm por metro);
+- pasa las texturas a WebP de máximo 2048 px;
+- comprime la geometría con Draco, que leen tanto el visor como el recorrido interior.
+
+Conserva los nodos vacíos `Entrada` y `Piso2` que usa el recorrido. Si alguno se perdiera, no guarda el archivo y avisa. Sube el archivo `.optimizado.glb`.
+
+Con los modelos publicados (diciembre de 2026): Maiten bajó de 10,6 a 2,3 MB, Quillay de 5,8 a 1,4 MB (de 104 mil a 86 mil triángulos) y Los drift de 0,63 a 0,08 MB (de 109 a 32 mallas), sin cambios visibles.
+
+No usa Meshopt ni KTX2: el recorrido interior (`RecorridoInterior.tsx`) solo trae el cargador de Draco.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

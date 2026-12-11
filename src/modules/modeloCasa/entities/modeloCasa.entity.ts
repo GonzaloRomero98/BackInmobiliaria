@@ -51,6 +51,13 @@ export class ModeloCasa{
     @Column({name:'modelo_3d_url', type:'varchar', nullable:true})
     modelo3dUrl:string | null;
 
+    // Vista inicial del visor 3D (camera-orbit y camera-target de model-viewer). NULL = encuadre por defecto.
+    @Column({name:'camara_3d', type:'varchar', length:80, nullable:true})
+    camara3d:string | null;
+
+    @Column({name:'camara_objetivo', type:'varchar', length:80, nullable:true})
+    camaraObjetivo:string | null;
+
     @Column({name:'plano_url', type:'varchar', nullable:true})
     planoUrl:string | null;
 

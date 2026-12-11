@@ -65,6 +65,19 @@ export class CrearModeloCasaDto{
     @UrlHttps()
     planoUrl?:string | null;
 
+    // camera-orbit de model-viewer (ángulo, ángulo y distancia) y, opcional, el field-of-view: ej. "30deg 70deg 60%" o
+    // "30deg 70deg 12m 14deg". El campo de visión va porque el zoom de model-viewer también lo cambia.
+    @IsOptional()
+    @IsString()
+    @Matches(/^-?\d+(\.\d+)?(deg|rad) -?\d+(\.\d+)?(deg|rad) \d+(\.\d+)?(m|%)( \d+(\.\d+)?deg)?$/, {message:'La vista 3D debe tener el formato "30deg 70deg 60%" o "30deg 70deg 12m 14deg"'})
+    camara3d?:string | null;
+
+    // Formato de camera-target: x, y, z en metros (ej. "0m 1.5m -2m").
+    @IsOptional()
+    @IsString()
+    @Matches(/^-?\d+(\.\d+)?m -?\d+(\.\d+)?m -?\d+(\.\d+)?m$/, {message:'El punto de mira 3D debe tener el formato "0m 1.5m -2m"'})
+    camaraObjetivo?:string | null;
+
     @IsOptional()
     @IsArray()
     @ArrayUnique()

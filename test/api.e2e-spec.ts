@@ -902,6 +902,10 @@ describe('API (e2e, BD simulada)', () => {
       ['subsidio desconocido', { subsidios: ['DS49'] }],
       ['subsidio repetido', { subsidios: ['DS1', 'DS1'] }],
       ['bono de más de 150 caracteres', { bono: 'a'.repeat(151) }],
+      ['vista 3D sin unidades', { camara3d: '30 70 60' }],
+      ['vista 3D con código', { camara3d: '30deg 70deg 60%;alert(1)' }],
+      ['vista 3D con campo de visión sin unidad', { camara3d: '30deg 70deg 60% 14' }],
+      ['punto de mira 3D sin metros', { camaraObjetivo: '0 1 2' }],
     ])('crear con %s -> 400', async (_caso, cambio) => {
       repo(Proyecto).findOne.mockResolvedValue({ id: UUID });
       await http().post('/api/modeloCasa').set(auth(adminToken)).send({ ...body, ...cambio }).expect(400);
@@ -1005,6 +1009,11 @@ describe('API (e2e, BD simulada)', () => {
       repo(ModeloCasa).findOne.mockResolvedValue({ id: UUID, proyecto: { id: UUID }, nombreModelo: 'Casa A', precio: 3500, caracteristicas: [] });
       const res = await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ precio: 3900, modelo3dUrl: null }).expect(200);
       expect(res.body).toMatchObject({ nombreModelo: 'Casa A', precio: 3900, modelo3dUrl: null });
+
+      const vista = { camara3d: '-12.5deg 70deg 4.2m 14.5deg', camaraObjetivo: '0m 1.5m -2.25m' };
+      const conVista = await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send(vista).expect(200);
+      expect(conVista.body).toMatchObject(vista);
+      await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ camara3d: 'auto auto auto' }).expect(400);
 
       await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ moneda: 'USD' }).expect(400);
       await http().patch(`/api/modeloCasa/${UUID}`).set(auth(secretarioToken)).send({ precio: 1 }).expect(403);
