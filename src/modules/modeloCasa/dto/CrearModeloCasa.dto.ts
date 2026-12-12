@@ -89,6 +89,25 @@ export class CrearModeloCasaDto{
     @MaxLength(150)
     bono?:string | null;
 
+    // Solo en venta (en arriendo se guardan null). Mismos rangos que los CHECK de la migración BeneficiosModelo.
+    @IsOptional()
+    @IsNumber({maxDecimalPlaces:2})
+    @IsPositive()
+    @Max(30)
+    descuentoPct?:number | null;
+
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(60)
+    pieCuotas?:number | null;
+
+    @IsOptional()
+    @IsNumber({maxDecimalPlaces:2})
+    @IsPositive()
+    @Max(30)
+    prestamoPiePct?:number | null;
+
     @IsString()
     @UrlHttps()
     imgPrincipal:string;

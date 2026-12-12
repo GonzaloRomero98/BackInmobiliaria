@@ -413,6 +413,7 @@ export class SolicitudService{
             uf:dto.uf ? {valor:dto.uf.valor, fecha:dto.uf.fecha} : null,
             pie:esVenta ? dto.pie! : null, tasa:esVenta ? dto.tasa! : null, plazo:esVenta ? dto.plazo! : null,
             validez:dto.validez, nota:dto.nota?.trim() ?? '',
+            bono:modelo.bono, descuentoPct:modelo.descuentoPct, pieCuotas:modelo.pieCuotas, prestamoPiePct:modelo.prestamoPiePct,
         };
         return this.cotizacionRepository.save(this.cotizacionRepository.create({datos, solicitud:{id}, usuario:{id:idUsuario}}));
     }

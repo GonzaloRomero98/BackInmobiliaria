@@ -15,6 +15,11 @@ export interface DatosCotizacion{
     plazo:number | null;
     validez:number;
     nota:string;
+    // Beneficios al emitir. Las cotizaciones anteriores a la migración BeneficiosModelo no los tienen.
+    bono?:string | null;
+    descuentoPct?:number | null;
+    pieCuotas?:number | null;
+    prestamoPiePct?:number | null;
 }
 
 @Entity('cotizacion')

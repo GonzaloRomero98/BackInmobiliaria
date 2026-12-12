@@ -583,7 +583,7 @@ describe('API (e2e, BD simulada)', () => {
         .expect(200);
       const w = where();
       expect(w).toMatchObject({ tipoOperacion: 'VENTA', tipoVivienda: 'DEPARTAMENTO', moneda: 'UF', mascotas: true });
-      expect(w.precio).toMatchObject({ type: 'between', value: [2000, 4000] });
+      expect(w.precio).toMatchObject({ type: 'raw', objectLiteralParameters: { precioMin: 2000, precioMax: 4000 } });
       expect(w.dormitorios).toMatchObject({ value: 3 });
       expect(w.proyecto).toEqual({ activo: true, ciudad: { region: { id: 7 } } });
       expect(repo(ModeloCasa).find.mock.calls[0][0].order).toMatchObject({ precio: 'ASC' });
@@ -906,6 +906,11 @@ describe('API (e2e, BD simulada)', () => {
       ['vista 3D con código', { camara3d: '30deg 70deg 60%;alert(1)' }],
       ['vista 3D con campo de visión sin unidad', { camara3d: '30deg 70deg 60% 14' }],
       ['punto de mira 3D sin metros', { camaraObjetivo: '0 1 2' }],
+      ['descuento sobre 30 %', { descuentoPct: 31 }],
+      ['descuento de 0 %', { descuentoPct: 0 }],
+      ['pie en cuotas con decimales', { pieCuotas: 12.5 }],
+      ['pie en más de 60 cuotas', { pieCuotas: 61 }],
+      ['préstamo para el pie negativo', { prestamoPiePct: -5 }],
     ])('crear con %s -> 400', async (_caso, cambio) => {
       repo(Proyecto).findOne.mockResolvedValue({ id: UUID });
       await http().post('/api/modeloCasa').set(auth(adminToken)).send({ ...body, ...cambio }).expect(400);
@@ -1009,6 +1014,9 @@ describe('API (e2e, BD simulada)', () => {
       repo(ModeloCasa).findOne.mockResolvedValue({ id: UUID, proyecto: { id: UUID }, nombreModelo: 'Casa A', precio: 3500, caracteristicas: [] });
       const res = await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send({ precio: 3900, modelo3dUrl: null }).expect(200);
       expect(res.body).toMatchObject({ nombreModelo: 'Casa A', precio: 3900, modelo3dUrl: null });
+
+      const beneficios = { descuentoPct: 5.5, pieCuotas: 36, prestamoPiePct: 20 };
+      expect((await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send(beneficios).expect(200)).body).toMatchObject(beneficios);
 
       const vista = { camara3d: '-12.5deg 70deg 4.2m 14.5deg', camaraObjetivo: '0m 1.5m -2.25m' };
       const conVista = await http().patch(`/api/modeloCasa/${UUID}`).set(auth(adminToken)).send(vista).expect(200);

@@ -32,6 +32,26 @@ function rango(min?:number, max?:number){
     return undefined;
 }
 
+// Precio que paga el comprador: el de lista menos el descuento del modelo.
+export const precioFinal = (m:Pick<ModeloCasa, 'precio' | 'descuentoPct'>) => Number(m.precio) * (1 - (m.descuentoPct ?? 0) / 100);
+
+// Mismo cálculo que precioFinal, en SQL. Raw recibe la ruta de la propiedad (Alias.precio), que TypeORM traduce a columna después: el descuento se nombra igual, Alias.descuentoPct.
+function rangoPrecioFinal(min?:number, max?:number){
+    if(min === undefined && max === undefined) return undefined;
+    return Raw((precio) => {
+        const final = `${precio} * (1 - COALESCE(${precio.replace(/\.precio$/, '.descuentoPct')}, 0) / 100.0)`;
+        return [min !== undefined && `${final} >= :precioMin`, max !== undefined && `${final} <= :precioMax`].filter(Boolean).join(' AND ');
+    }, {precioMin:min, precioMax:max});
+}
+
+// Los beneficios son de la venta: si el modelo es (o pasa a) arriendo se borran.
+function sinBeneficiosEnArriendo(modelo:ModeloCasa){
+    if(modelo.tipoOperacion !== TipoOperacion.ARRIENDO) return;
+    modelo.descuentoPct = null;
+    modelo.pieCuotas = null;
+    modelo.prestamoPiePct = null;
+}
+
 @Injectable()
 export class ModeloCasaService{
     constructor(
@@ -74,6 +94,9 @@ export class ModeloCasaService{
             modeloCasa.camaraObjetivo = crearModeloCasaDto.camaraObjetivo ?? null;
             modeloCasa.subsidios = crearModeloCasaDto.subsidios ?? [];
             modeloCasa.bono = crearModeloCasaDto.bono?.trim() || null;
+            modeloCasa.descuentoPct = crearModeloCasaDto.descuentoPct ?? null;
+            modeloCasa.pieCuotas = crearModeloCasaDto.pieCuotas ?? null;
+            modeloCasa.prestamoPiePct = crearModeloCasaDto.prestamoPiePct ?? null;
             modeloCasa.imgPrincipal = crearModeloCasaDto.imgPrincipal;
             modeloCasa.caracteristicas = await this.buscarCaracteristicas(crearModeloCasaDto.caracteristicasID);
             // Nace sin unidades: crearParaModelo las crea y deja el total y el estado guardados.
@@ -84,6 +107,7 @@ export class ModeloCasaService{
             modeloCasa.estado = EstadoModelo.DISPONIBLE;
             modeloCasa.activo = crearModeloCasaDto.activo ?? true;
         this.exigirTerrenoEnCasas(modeloCasa);
+        sinBeneficiosEnArriendo(modeloCasa);
         await this.exigirConfirmacionNormativa(modeloCasa, crearModeloCasaDto.confirmarExceso);
 
         if(await this.buscarPorNombre(modeloCasa.nombreModelo)){
@@ -138,6 +162,7 @@ export class ModeloCasaService{
         Object.assign(modelo, cambios);
         if(cambios.bono !== undefined) modelo.bono = cambios.bono?.trim() || null;
         this.exigirTerrenoEnCasas(modelo);
+        sinBeneficiosEnArriendo(modelo);
         await this.exigirConfirmacionNormativa(modelo, confirmarExceso);
 
         return this.modeloCasaRepository.manager.transaction(async (manager) => {
@@ -286,8 +311,10 @@ export class ModeloCasaService{
             ...(filtros.tipoOperacion && {tipoOperacion:filtros.tipoOperacion}),
             ...(filtros.moneda && {moneda:filtros.moneda}),
         };
+        // Los modelos se filtran por el precio con descuento; las rentas de arriendo, por su valor.
         const precio = rango(filtros.precioMin, filtros.precioMax);
-        if(precio) filtro.precio = precio;
+        const precioConDescuento = rangoPrecioFinal(filtros.precioMin, filtros.precioMax);
+        if(precioConDescuento) filtro.precio = precioConDescuento;
 
         // En "Arrendar" también entran los modelos de venta con una casa en arriendo disponible.
         const rentaMasBaja = filtros.tipoOperacion === TipoOperacion.ARRIENDO
@@ -299,9 +326,10 @@ export class ModeloCasaService{
 
         const orden = filtros.orden ? ORDEN[filtros.orden] : {nombreModelo:'ASC' as const};
         const modelos = await this.modeloCasaRepository.find({where, order:{...orden, fotos:{orden:'ASC'}}});
-        if(rentaMasBaja.size > 0 && (filtros.orden === 'precio_asc' || filtros.orden === 'precio_desc')){
-            // Un modelo de venta se compara por su renta más baja, no por su precio de venta. La BD no puede ordenar así, y el sort de JS es estable.
-            const precioEfectivo = (m:ModeloCasa) => rentaMasBaja.get(m.id) ?? Number(m.precio);
+        if(filtros.orden === 'precio_asc' || filtros.orden === 'precio_desc'){
+            // Se ordena por el precio con descuento, y un modelo de venta que sale en Arrendar por su renta más baja.
+            // La BD no puede ordenar así, y el sort de JS es estable.
+            const precioEfectivo = (m:ModeloCasa) => rentaMasBaja.get(m.id) ?? precioFinal(m);
             const signo = filtros.orden === 'precio_asc' ? 1 : -1;
             modelos.sort((a, b) => signo * (precioEfectivo(a) - precioEfectivo(b)));
         }

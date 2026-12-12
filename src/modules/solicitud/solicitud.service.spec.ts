@@ -285,6 +285,13 @@ describe('SolicitudService', () => {
       expect(cotizacionRepo.save).not.toHaveBeenCalled();
     });
 
+    it('la cotización congela el bono y los beneficios del modelo', async () => {
+      solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { id: 'm1', nombreModelo: 'Aromo', tipoOperacion: 'VENTA', precio: 3200, moneda: 'UF',
+        bono: 'Bono pie', descuentoPct: 5, pieCuotas: 36, prestamoPiePct: null } });
+      await service.emitirCotizacion('s1', { pie: 20, tasa: 4.5, plazo: 25, validez: 15 }, 'u1');
+      expect(cotizacionRepo.create.mock.calls[0][0].datos).toMatchObject({ precio: 3200, bono: 'Bono pie', descuentoPct: 5, pieCuotas: 36, prestamoPiePct: null });
+    });
+
     it('cotizar, la bandeja, el CSV y la ficha cargan la casa', async () => {
       solicitudRepo.findOne.mockResolvedValue({ id: 's1', modeloCasa: { id: 'm1', tipoOperacion: 'VENTA', precio: 3500 } });
       await service.emitirCotizacion('s1', { pie: 20, tasa: 4.5, plazo: 25, validez: 15 }, 'u1');

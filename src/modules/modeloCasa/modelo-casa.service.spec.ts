@@ -328,6 +328,21 @@ describe('ModeloCasaService', () => {
       expect(r).toMatchObject({ tipoVivienda: 'CASA', superficieTerreno: 150 });
     });
 
+    it('beneficios: se guardan en venta y quedan en null en arriendo', async () => {
+      const beneficios = { descuentoPct: 5, pieCuotas: 36, prestamoPiePct: 20 };
+      expect(await service.crearModeloCasa({ ...dto(), ...beneficios })).toMatchObject(beneficios);
+      const arriendo = await service.crearModeloCasa({ ...dto(), ...beneficios, tipoOperacion: TipoOperacion.ARRIENDO });
+      expect(arriendo).toMatchObject({ descuentoPct: null, pieCuotas: null, prestamoPiePct: null });
+      expect((await service.crearModeloCasa(dto())).descuentoPct).toBeNull();
+    });
+
+    it('editar: pasar un modelo con beneficios a arriendo los borra', async () => {
+      modeloRepo.findOne.mockResolvedValue({ id: 'm1', nombreModelo: 'C', tipoOperacion: 'VENTA', tipoVivienda: 'CASA', superficieTerreno: 200,
+        caracteristicas: [], proyecto: { id: 'p1' }, descuentoPct: 5, pieCuotas: 36, prestamoPiePct: 20 });
+      const r = await service.actualizarModeloCasa('m1', { tipoOperacion: TipoOperacion.ARRIENDO });
+      expect(r).toMatchObject({ descuentoPct: null, pieCuotas: null, prestamoPiePct: null });
+    });
+
     it('editar: quitar el terreno a una casa -> 400', async () => {
       modeloRepo.findOne.mockResolvedValue({ id: 'm1', nombreModelo: 'C', tipoVivienda: 'CASA', superficieTerreno: 200, caracteristicas: [] });
       await expect(service.actualizarModeloCasa('m1', { superficieTerreno: null })).rejects.toBeInstanceOf(BadRequestException);
@@ -635,7 +650,11 @@ describe('ModeloCasaService', () => {
       const w = where();
       expect(w.moneda).toBe('UF');
       expect(w.mascotas).toBe(true);
-      expect(w.precio).toMatchObject({ type: 'between', value: [2000, 4000] });
+      // El precio se compara con el descuento aplicado, en SQL.
+      expect(w.precio).toMatchObject({ type: 'raw', objectLiteralParameters: { precioMin: 2000, precioMax: 4000 } });
+      expect(w.precio.getSql('ModeloCasa.precio')).toBe(
+        'ModeloCasa.precio * (1 - COALESCE(ModeloCasa.descuentoPct, 0) / 100.0) >= :precioMin AND '
+        + 'ModeloCasa.precio * (1 - COALESCE(ModeloCasa.descuentoPct, 0) / 100.0) <= :precioMax');
       expect(w.dormitorios).toMatchObject({ type: 'moreThanOrEqual', value: 3 });
       expect(w.banos).toMatchObject({ type: 'moreThanOrEqual', value: 2 });
       expect(w.superficieConstruida).toMatchObject({ type: 'moreThanOrEqual', value: 80 });
@@ -643,9 +662,20 @@ describe('ModeloCasaService', () => {
 
     it('precio solo mínimo o solo máximo', async () => {
       await service.mostrarModelosCasa({ precioMax: 500000 });
-      expect(where().precio).toMatchObject({ type: 'lessThanOrEqual', value: 500000 });
+      expect(where().precio.getSql('p.precio')).toBe('p.precio * (1 - COALESCE(p.descuentoPct, 0) / 100.0) <= :precioMax');
       await service.mostrarModelosCasa({ precioMin: 100 });
-      expect(modeloRepo.find.mock.calls[1][0].where.precio).toMatchObject({ type: 'moreThanOrEqual', value: 100 });
+      expect(modeloRepo.find.mock.calls[1][0].where.precio.getSql('p.precio')).toBe('p.precio * (1 - COALESCE(p.descuentoPct, 0) / 100.0) >= :precioMin');
+    });
+
+    it('ordenar por precio usa el precio con descuento', async () => {
+      modeloRepo.find.mockResolvedValue([
+        { id: 'a', precio: 3000, descuentoPct: null },
+        { id: 'b', precio: 3200, descuentoPct: 10 },
+        { id: 'c', precio: 2900, descuentoPct: null },
+      ]);
+      const ids = async (orden: 'precio_asc' | 'precio_desc') => (await service.mostrarModelosCasa({ orden })).map((m) => m.id);
+      expect(await ids('precio_asc')).toEqual(['b', 'c', 'a']);
+      expect(await ids('precio_desc')).toEqual(['a', 'c', 'b']);
     });
 
     it('mascotas=false también filtra', async () => {
@@ -680,7 +710,7 @@ describe('ModeloCasaService', () => {
         const [rama, venta] = where();
         const comun = { activo: true, proyecto: { id: 'p1', activo: true } };
         expect(rama).toMatchObject({ ...comun, tipoOperacion: 'ARRIENDO', moneda: 'CLP' });
-        expect(rama.precio).toMatchObject({ type: 'lessThanOrEqual', value: 600000 });
+        expect(rama.precio).toMatchObject({ type: 'raw', objectLiteralParameters: { precioMax: 600000 } });
         expect(venta).toMatchObject({ ...comun, tipoOperacion: 'VENTA' });
         expect(venta.dormitorios).toMatchObject({ type: 'moreThanOrEqual', value: 3 });
         expect(venta.id.value).toEqual(['v1', 'v2']);

@@ -67,6 +67,16 @@ export class ModeloCasa{
     @Column({type:'varchar', length:150, nullable:true})
     bono:string | null;
 
+    // Beneficios de un modelo en venta; null = sin ese beneficio. Siempre null en arriendo.
+    @Column({name:'descuento_pct', type:'decimal', precision:4, scale:2, nullable:true, transformer:decimalANumero})
+    descuentoPct:number | null;
+
+    @Column({name:'pie_cuotas', type:'smallint', nullable:true})
+    pieCuotas:number | null;
+
+    @Column({name:'prestamo_pie_pct', type:'decimal', precision:4, scale:2, nullable:true, transformer:decimalANumero})
+    prestamoPiePct:number | null;
+
     @Column({name:'img_principal', type:'varchar',nullable:false})
     imgPrincipal:string;
 
