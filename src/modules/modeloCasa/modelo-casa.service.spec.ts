@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { UnidadService } from '../unidad/unidad.service';
 import { ModeloCasaService } from './modelo-casa.service';
@@ -89,6 +89,7 @@ describe('ModeloCasaService', () => {
       normativaRepo as unknown as Repository<NormativaProyecto>,
       s3,
       unidadService,
+      new Logger(),
     );
   });
 

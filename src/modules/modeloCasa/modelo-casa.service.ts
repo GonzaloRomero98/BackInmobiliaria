@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ModeloCasa } from "./entities/modeloCasa.entity";
 import { Between, FindOperator, FindOptionsOrder, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual, Raw, Repository } from "typeorm";
@@ -66,7 +66,8 @@ export class ModeloCasaService{
         @InjectRepository(NormativaProyecto)
         private readonly normativaRepository: Repository<NormativaProyecto>,
         private readonly s3Service: S3Service,
-        private readonly unidadService: UnidadService
+        private readonly unidadService: UnidadService,
+        private readonly logger: Logger,
     ){}
 
     async crearModeloCasa(crearModeloCasaDto:CrearModeloCasaDto):Promise<ModeloCasa>{
@@ -139,6 +140,7 @@ export class ModeloCasaService{
         const modelo = await this.obtenerModeloAdmin(id);
         const {id_proyecto, estacionamiento, caracteristicasID, confirmarExceso, ...cambios} = actualizarModeloCasaDto;
         this.exigirArchivos(cambios, modelo);
+        const modeloAnterior = modelo.modelo3dUrl;
 
         let proyectoNuevo:string | null = null;
         if(id_proyecto !== undefined){
@@ -165,7 +167,7 @@ export class ModeloCasaService{
         sinBeneficiosEnArriendo(modelo);
         await this.exigirConfirmacionNormativa(modelo, confirmarExceso);
 
-        return this.modeloCasaRepository.manager.transaction(async (manager) => {
+        const guardado = await this.modeloCasaRepository.manager.transaction(async (manager) => {
             const actual = await manager.findOne(ModeloCasa, {where:{id}, lock:{mode:'pessimistic_write'}, loadEagerRelations:false});
             if(!actual){
                 throw new NotFoundException('No se encontró el modelo');
@@ -182,6 +184,10 @@ export class ModeloCasaService{
             modelo.estado = actual.estado;
             return manager.save(ModeloCasa, modelo);
         });
+        if(modeloAnterior && modeloAnterior !== guardado.modelo3dUrl){
+            await this.borrarModelo3dSinUso(modeloAnterior);
+        }
+        return guardado;
     }
 
     // La imagen principal y el plano van a modelosImagenes, y el 3D a modelos3D (las carpetas que usa el formulario).
@@ -261,6 +267,17 @@ export class ModeloCasaService{
     private buscarPorNombre(nombreModelo:string):Promise<ModeloCasa | null>{
         return this.modeloCasaRepository.findOne({where:{nombreModelo:Raw((columna) => `LOWER(${columna}) = LOWER(:nombreModelo)`, {nombreModelo})}});
     }
+
+    private async borrarModelo3dSinUso(url:string):Promise<void>{
+    const key = this.s3Service.keyDeUrl(url, 'modelos3D');
+    if(!key) return;
+    try{
+        if(await this.modeloCasaRepository.count({where:{modelo3dUrl:url}}) > 0) return;
+        await this.s3Service.eliminarArchivo(key);
+    }catch(error){
+        this.logger.warn(`No se pudo borrar el modelo 3D anterior ${key}: ${(error as Error).message}`);
+    }
+}
 
     // Borrado definitivo, solo si nadie lo ha solicitado, porque las solicitudes y reservas son datos de clientes.
     // Si entra una solicitud justo antes del borrado, la llave foránea rechaza el DELETE.

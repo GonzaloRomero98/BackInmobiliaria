@@ -1,7 +1,7 @@
 // Pruebas de reservas y retención contra PostgreSQL real, sin mocks.
 // Requiere una BD desechable (AUDIT_DB_*) y se ejecuta con test/audit/jest-audit.json.
 import { DataSource, In, Repository } from 'typeorm';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { migraciones } from '../../src/migrations';
 import { Usuario } from '../../src/modules/usuario/entities/usuario.entity';
@@ -490,7 +490,7 @@ describe('Eliminar proyecto (PostgreSQL real)', () => {
 
   it('un modelo con unidades: con solicitudes da 409 y conserva sus unidades; sin solicitudes se borra con ellas', async () => {
     const servicio = new ModeloCasaService(modelos, ds.getRepository(Proyecto), ds.getRepository(Caracteristica),
-      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio);
+      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio, new Logger());
     const modelo = await crearModelo(3);
     const s = await crearSolicitud(modelo);
     const cuenta = () => ds.getRepository(Unidad).countBy({ modeloCasa: { id: modelo.id } });
@@ -810,7 +810,7 @@ describe('Arriendo de unidades (PostgreSQL real)', () => {
   it('búsqueda "Arrendar" y casas públicas con SQL real: modelos de venta con una casa DISPONIBLE, por renta y sin las ARRENDADA', async () => {
     const propio = await ds.getRepository(Proyecto).save({ nombre: 'Arriendo búsqueda', descripcion: 'x', ciudad: proyecto.ciudad });
     const servicio = new ModeloCasaService(modelos, ds.getRepository(Proyecto), ds.getRepository(Caracteristica),
-      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio);
+      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio, new Logger());
     const venta = await crearModelo(3, propio);
     const sinArriendo = await crearModelo(1, propio);
     const soloArriendo = await modelos.save(modelos.create({
@@ -966,7 +966,7 @@ describe('Búsqueda "Arrendar" con filtros combinados (PostgreSQL real)', () => 
     const [proyectoA, proyectoB] = await Promise.all([ciudadA, ciudadB].map((ciudad) =>
       ds.getRepository(Proyecto).save({ nombre: `Arriendo ${ciudad.nombre}`, descripcion: 'x', ciudad })));
     const servicio = new ModeloCasaService(modelos, ds.getRepository(Proyecto), ds.getRepository(Caracteristica),
-      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio);
+      ds.getRepository(GaleriaModeloCasa), ds.getRepository(NormativaProyecto), {} as never, unidadesServicio, new Logger());
 
     // Ciudad A: una venta de 3 dormitorios (renta 450000), una de 2 (renta 380000) y un modelo solo de arriendo (3 dormitorios, 600000).
     const venta3 = await crearModelo(1, proyectoA);

@@ -1,0 +1,82 @@
+2dd3524 primer commit: estructura inicial del proyecto en NestJS
+50cb1f0 cambio el nombre de la variable del bucket de s3
+777d3b6 arreglo el nombre de la variable AWS_S3_BUCKET
+d1aafd1 agrego el login con JWT, los roles y el modulo de usuario
+6c35fbf agrego imports que faltaban en los modulos
+b21fa3c arreglo los imports del guard de JWT
+8ee596b configuro passport con la estrategia jwt
+43e0273 cambio nombres de campos en crear propiedad
+5c2e6ef arreglo el nombre del campo de la imagen de portada
+8d263b6 agrego los modulos de rol, region y ciudad
+92b513a agrego endpoints para listar regiones y ciudades
+854e7bb arreglo imports del modulo de ubicacion
+8f01574 agrego el seed de regiones y ciudades
+6a117c8 agrego script para correr el seed de ubicacion
+98f57d1 agrego log al seed de ubicacion
+137d069 arreglo las entidades de ubicacion y el seed
+3c626bc mejoro usuario y rol, agrego enum de roles
+c4ef49f uso el enum de roles en los controladores
+10b7efa cambio nombre del archivo de la entidad rol
+8b75d48 el correo del usuario ahora es unico
+363a8e4 arreglo la relacion entre usuario y rol
+66a0c84 creo la entidad proyecto
+f4e4e21 agrego controlador y dto para crear proyectos
+835836b relaciono proyecto con ciudad
+1a33fd3 ajustes en la entidad proyecto
+a512e4e creo el modulo de modelo de casa
+2161a07 creo la entidad modelo de casa
+94709b8 cambio nombres de variables en modelo de casa
+bcd790b termino la creacion de modelos de casa
+55545a5 el id del proyecto ahora es uuid
+6102870 no dejo crear modelos de casa con el mismo nombre
+f58de82 agrego el modulo de caracteristicas
+2ae0107 agrego la galeria de fotos del modelo de casa
+fb78732 agrego el modulo de solicitudes
+3375428 agrego el modulo de s3 para subir archivos
+f013bd8 agrego migraciones y configuracion de la base de datos para subir al servidor
+dcab0b6 ahora se pueden editar y eliminar modelos de casa, el modelo 3d es opcional
+b48c0ab agrego el modulo de metricas y el estado de los modelos
+dc08f30 agrego estado de la base de datos, duplicar modelos y exportar solicitudes
+d37101c mejoro la duplicacion de modelos de casa
+d338b12 arreglos en la duplicacion de modelos y pruebas
+616543d ahora se pueden ordenar las fotos de la galeria
+8818c8f agrego datos comerciales a modelos y proyectos
+9e7822d mejoro la auditoria, saco el registro de usuarios porque no se usaba y cambio los tokens
+ae25a24 valido el numero de celular en las solicitudes
+9eb466d agrego validacion de rut y calculo del estado de la reserva
+6133fba creo las entidades de reservas y unidades por modelo
+a005e51 ahora se pueden crear reservas y cambiar su estado
+c62a25d agrego unidades por modelo de casa y su estado
+be429b4 no dejo borrar solicitudes que tengan reserva o venta
+dd7f8b2 las metricas cuentan casas por unidades, agrego pruebas de reservas
+1934d59 arreglo errores al cambiar el estado de una reserva
+3b64803 mejoro la auditoria para que se lea mejor
+c6493b3 mas mejoras en la auditoria y metricas
+a4495c7 mejoras en proyectos, metricas y auditoria
+48d6833 agrego el escaner QR y metricas de realidad aumentada
+3007e9a agrego prueba de reservas al mismo tiempo y ajustes en auditoria
+af4d250 ahora se pueden eliminar proyectos y modelos, y se ve en la auditoria
+f53ec87 la sesion ahora usa cookie y agrego cerrar sesion
+a3b6249 los registros de auditoria se guardan por un tiempo
+2149864 borro codigo y librerias que ya no se usan
+c46e72c valido los metros cuadrados segun la normativa
+12faba4 agrego endpoint para ver el estado de la base de datos
+cf80399 saco el correo y la ip de los logs
+55e890f mejoro los filtros de modelos de casa
+9a6a861 agrego aviso por correo
+a5986a4 agrego horarios de la sala de ventas para agendar visitas
+f1eb832 borro el controlador de ejemplo de nest
+0317734 los nombres ahora son unicos y limito los correos por dia
+afdfdd7 valido que el nombre del modelo este disponible
+40b2023 borro imports que no se usan
+2071376 borro archivos que no estan en s3
+2a96142 agrego validaciones a los campos de los formularios
+803d573 ahora se puede elegir la direccion en el mapa
+599ef58 ahora se pueden eliminar caracteristicas
+deac1d8 agrego el modulo de arriendo
+c2cecc2 cambio secretario por ejecutivo de ventas y empiezo a mejorar reservas
+cab5c53 agrego stripcenters con locales comerciales en arriendo
+904036d mejoro los mensajes de error
+a1dd655 agrego arriendo para viviendas y stripcenters
+6abdfea agrego vista inicial del visor 3d por modelo
+e742353 agrego descuentos, pie en cuotas y prestamo para el pie
