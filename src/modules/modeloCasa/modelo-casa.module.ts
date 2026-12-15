@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { Module, Logger } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ModeloCasa } from "./entities/modeloCasa.entity";
 import { Proyecto } from "../proyecto/entities/proyecto.entity";
@@ -11,9 +11,10 @@ import { S3Module } from "../s3/s3.module";
 import { NormativaProyecto } from "../proyecto/entities/normativaProyecto.entity";
 import { UnidadModule } from "../unidad/unidad.module";
 
+
 @Module({
     imports:[TypeOrmModule.forFeature([ModeloCasa, Proyecto, Caracteristica, GaleriaModeloCasa, NormativaProyecto]), AuthModule, S3Module, UnidadModule],
     controllers:[ModeloCasaController],
-    providers:[ModeloCasaService],
+    providers:[ModeloCasaService, Logger],
 })
 export class ModeloCasaModule{}
